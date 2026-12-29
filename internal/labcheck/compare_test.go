@@ -408,3 +408,85 @@ func TestRenderComparisonMarkdownEscapesDynamicValues(t *testing.T) {
 	assertMarkdownTableShape(t, markdown, shapes[1], 3, 4)
 	assertMarkdownTableShape(t, markdown, shapes[2], 3, 4)
 }
+
+func TestCompareReportsPhysicalLinesForMultilineCSV(t *testing.T) {
+	oldPath := writeTemp(t, "v1.csv", "id;nota;valor\n"+ // line 1
+		"1;\"a\nb\";10\n"+ // lines 2-3
+		"2;\"c\nd\ne\";20\n"+ // lines 4-6
+		"3;\"f\ng\";30\n") // lines 7-8
+	newPath := writeTemp(t, "v2.csv", "id;nota;valor\n"+ // line 1
+		"1;\"a\nb\";10\n"+ // lines 2-3
+		"4;\"g\nh\";40\n"+ // lines 4-5
+		"2;\"c\nd\ne\";25\n") // lines 6-8
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "string", Unique: true},
+		{Name: "nota", Type: "string"},
+		{Name: "valor", Type: "number"},
+	}}
+
+	cmp, err := CompareFiles(oldPath, newPath, schema, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmp.Unchanged != 1 || len(cmp.Changed) != 1 || len(cmp.Added) != 1 || len(cmp.Removed) != 1 {
+		t.Fatalf("unexpected comparison: %+v", cmp)
+	}
+	changed := cmp.Changed[0]
+	if changed.OldLine != 4 || changed.NewLine != 6 || changed.Key["id"] != "2" {
+		t.Errorf("unexpected changed row: %+v", changed)
+	}
+	if len(changed.Changes) != 1 || changed.Changes[0] != (CellChange{Column: "valor", Old: "20", New: "25"}) {
+		t.Errorf("unexpected cell changes: %+v", changed.Changes)
+	}
+	if added := cmp.Added[0]; added.Line != 4 || added.Key["id"] != "4" {
+		t.Errorf("unexpected added row: %+v", added)
+	}
+	if removed := cmp.Removed[0]; removed.Line != 7 || removed.Key["id"] != "3" {
+		t.Errorf("unexpected removed row: %+v", removed)
+	}
+
+	data, err := json.Marshal(cmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Added []struct {
+			Line int `json:"line"`
+		} `json:"added"`
+		Removed []struct {
+			Line int `json:"line"`
+		} `json:"removed"`
+		Changed []struct {
+			OldLine int `json:"old_line"`
+			NewLine int `json:"new_line"`
+		} `json:"changed"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Added) != 1 || decoded.Added[0].Line != 4 {
+		t.Errorf("unexpected JSON added lines: %+v", decoded.Added)
+	}
+	if len(decoded.Removed) != 1 || decoded.Removed[0].Line != 7 {
+		t.Errorf("unexpected JSON removed lines: %+v", decoded.Removed)
+	}
+	if len(decoded.Changed) != 1 || decoded.Changed[0].OldLine != 4 || decoded.Changed[0].NewLine != 6 {
+		t.Errorf("unexpected JSON changed lines: %+v", decoded.Changed)
+	}
+}
+
+func TestCompareDuplicateKeyErrorUsesPhysicalLines(t *testing.T) {
+	oldPath := writeTemp(t, "v1.csv", "id;nota\n"+ // line 1
+		"1;\"a\nb\"\n"+ // lines 2-3
+		"1;\"c\nd\"\n") // lines 4-5
+	newPath := writeTemp(t, "v2.csv", "id;nota\n1;ok\n")
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "string", Unique: true},
+		{Name: "nota", Type: "string"},
+	}}
+
+	_, err := CompareFiles(oldPath, newPath, schema, nil, "")
+	if err == nil || !strings.Contains(err.Error(), "lines 2 and 4") {
+		t.Errorf("expected duplicate key error citing lines 2 and 4, got %v", err)
+	}
+}

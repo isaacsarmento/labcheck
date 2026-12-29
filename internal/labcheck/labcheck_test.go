@@ -1364,3 +1364,110 @@ func TestCheckDuplicateRowReportsRealDuplicateWithSeparators(t *testing.T) {
 		t.Errorf("unexpected issue: %+v", issue)
 	}
 }
+
+func TestCheckReportsPhysicalLinesForMultilineRecords(t *testing.T) {
+	csvPath := writeTemp(t, "multiline.csv", "id;valor;nota\n"+ // line 1
+		"1;10;\"linha1\nlinha2\"\n"+ // lines 2-3
+		"1;abc;\"a\nb\nc\"\n"+ // lines 4-6
+		"2;\"2\nx\";\"y\nz\"\n"+ // lines 7-9
+		"3;abc;ok\n") // line 10
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "string", Unique: true},
+		{Name: "valor", Type: "number"},
+		{Name: "nota", Type: "string"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Rows != 4 || result.Errors != 4 || result.Conformance != 25 {
+		t.Errorf("unexpected summary: rows=%d errors=%d conformance=%v", result.Rows, result.Errors, result.Conformance)
+	}
+
+	byRule := make(map[string][]Issue)
+	for _, issue := range result.Issues {
+		byRule[issue.Rule] = append(byRule[issue.Rule], issue)
+	}
+	duplicates := byRule["duplicate_value"]
+	if len(duplicates) != 1 || duplicates[0].Line != 4 || !strings.Contains(duplicates[0].Message, "line 2") {
+		t.Errorf("expected duplicate_value on line 4 citing line 2, got %+v", duplicates)
+	}
+	invalid := byRule["invalid_number"]
+	wantLines := []int{4, 7, 10}
+	wantValues := []string{"abc", "2\nx", "abc"}
+	if len(invalid) != len(wantLines) {
+		t.Fatalf("expected %d invalid_number issues, got %+v", len(wantLines), invalid)
+	}
+	for i := range wantLines {
+		if invalid[i].Line != wantLines[i] || invalid[i].Value != wantValues[i] {
+			t.Errorf("invalid_number %d = %+v, want line %d value %q", i, invalid[i], wantLines[i], wantValues[i])
+		}
+	}
+
+	rendered, err := Render(result, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Result
+	if err := json.Unmarshal([]byte(rendered), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	wantJSONLines := []int{4, 4, 7, 10}
+	if len(decoded.Issues) != len(wantJSONLines) {
+		t.Fatalf("expected %d JSON issues, got %+v", len(wantJSONLines), decoded.Issues)
+	}
+	for i, want := range wantJSONLines {
+		if decoded.Issues[i].Line != want {
+			t.Errorf("JSON issue %d line = %d, want %d: %+v", i, decoded.Issues[i].Line, want, decoded.Issues[i])
+		}
+	}
+}
+
+func TestCheckReportsPhysicalLinesWithCRLFMultilineRecords(t *testing.T) {
+	csvPath := writeTemp(t, "crlf.csv", "id;nota\r\n"+
+		"1;\"l1\r\nl2\"\r\n"+ // lines 2-3
+		"1;\"l3\r\nl4\"\r\n"+ // lines 4-5
+		"2;ok\r\n") // line 6
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "string", Unique: true},
+		{Name: "nota", Type: "string"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Issues) != 1 {
+		t.Fatalf("expected one duplicate_value issue, got %+v", result.Issues)
+	}
+	issue := result.Issues[0]
+	if issue.Rule != "duplicate_value" || issue.Line != 4 || !strings.Contains(issue.Message, "line 2") {
+		t.Errorf("unexpected issue: %+v", issue)
+	}
+}
+
+func TestCheckReportsPhysicalLinesAfterMultilineHeader(t *testing.T) {
+	csvPath := writeTemp(t, "header.csv", "id;\"nota\n\"\n"+ // header lines 1-2
+		"1;\"l1\nl2\"\n"+ // lines 3-4
+		"x;ok\n"+ // line 5
+		"1;ok\n") // line 6
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "number", Unique: true},
+		{Name: "nota", Type: "string"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Issues) != 2 {
+		t.Fatalf("expected two issues, got %+v", result.Issues)
+	}
+	if issue := result.Issues[0]; issue.Rule != "invalid_number" || issue.Line != 5 || issue.Value != "x" {
+		t.Errorf("unexpected invalid_number issue: %+v", issue)
+	}
+	if issue := result.Issues[1]; issue.Rule != "duplicate_value" || issue.Line != 6 || !strings.Contains(issue.Message, "line 3") {
+		t.Errorf("unexpected duplicate_value issue: %+v", issue)
+	}
+}
