@@ -126,6 +126,10 @@ labcheck check examples/study.csv --schema examples/study.yaml
 labcheck check examples/study.xlsx --schema examples/study.yaml --sheet samples
 ```
 
+Arquivos CSV precisam estar em UTF-8. Um arquivo em outra codificação não é
+convertido: o `labcheck` para com código de saída 2, aponta a primeira linha
+inválida e sugere salvar como "CSV UTF-8". Arquivos UTF-8 com BOM são aceitos.
+
 Exportações brasileiras do Excel são suportadas nativamente: delimitadores
 ponto e vírgula e vírgulas decimais são detectados e lidos corretamente.
 Quando `decimal` é `,` (ou detectado automaticamente em valores com vírgula

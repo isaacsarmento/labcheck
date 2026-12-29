@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,51 @@ func TestRunRejectsUnknownSchemaFields(t *testing.T) {
 		if code := run([]string{"compare", csvPath, csvPath, "--schema", schemaPath}); code != 2 {
 			t.Errorf("compare with %s: expected exit 2 for unknown field, got %d", schemaPath, code)
 		}
+	}
+}
+
+func captureRunStderr(t *testing.T, fn func() int) (int, string) {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	code := fn()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = old
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return code, string(data)
+}
+
+func TestRunRejectsNonUTF8CSV(t *testing.T) {
+	badPath := writeMainTemp(t, "bad.csv", "id;nome\n1;Jo\xe3o\n")
+	schemaPath := writeMainTemp(t, "schema.json",
+		`{"delimiter":";","columns":[{"name":"id","type":"string","unique":true},{"name":"nome","type":"string"}]}`)
+
+	code, stderr := captureRunStderr(t, func() int {
+		return run([]string{"check", badPath, "--schema", schemaPath})
+	})
+	if code != 2 {
+		t.Errorf("expected exit 2 for non-UTF-8 CSV, got %d", code)
+	}
+	if !strings.Contains(stderr, "line 2") || !strings.Contains(stderr, "CSV UTF-8") {
+		t.Errorf("expected error to cite line 2 and suggest CSV UTF-8, got %q", stderr)
+	}
+	if code := run([]string{"profile", badPath}); code != 2 {
+		t.Errorf("profile: expected exit 2 for non-UTF-8 CSV, got %d", code)
+	}
+	if code := run([]string{"compare", badPath, badPath, "--schema", schemaPath, "--key", "id"}); code != 2 {
+		t.Errorf("compare: expected exit 2 for non-UTF-8 CSV, got %d", code)
 	}
 }
 

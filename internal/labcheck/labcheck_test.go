@@ -23,6 +23,15 @@ func writeTemp(t *testing.T, name, content string) string {
 	return path
 }
 
+func writeTempBytes(t *testing.T, name string, content []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func rulesOf(result *Result) map[string]bool {
 	rules := make(map[string]bool)
 	for _, issue := range result.Issues {
@@ -1027,6 +1036,88 @@ func TestSuggestedSchemaFromProfileLoads(t *testing.T) {
 	}
 	if len(schema.Columns) != 3 {
 		t.Errorf("expected 3 columns from suggested schema, got %+v", schema.Columns)
+	}
+}
+
+func TestCSVRejectsInvalidUTF8(t *testing.T) {
+	cases := []struct {
+		name    string
+		content []byte
+		line    int
+	}{
+		{"header", []byte("id;nome\xff\n1;Ana\n"), 1},
+		{"second line", []byte("id;nome\n1;Jo\xe3o\n"), 2},
+		{"third line", []byte("id;nome\n1;Ana\n2;Jos\xe9\n"), 3},
+	}
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "nome", Type: "string"},
+		},
+	}
+	for _, tc := range cases {
+		path := writeTempBytes(t, tc.name+".csv", tc.content)
+		_, err := CheckFile(path, schema)
+		if err == nil {
+			t.Errorf("%s: expected an error for non-UTF-8 CSV", tc.name)
+			continue
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "line "+strconv.Itoa(tc.line)) {
+			t.Errorf("%s: expected error to cite line %d, got %v", tc.name, tc.line, err)
+		}
+		if !strings.Contains(msg, "CSV UTF-8") {
+			t.Errorf("%s: expected error to suggest CSV UTF-8, got %v", tc.name, err)
+		}
+	}
+}
+
+func TestProfileAndCompareRejectInvalidUTF8(t *testing.T) {
+	badContent := []byte("id;nome\n1;Jo\xe3o\n")
+	badPath := writeTempBytes(t, "bad.csv", badContent)
+	goodPath := writeTempBytes(t, "good.csv", []byte("id;nome\n1;Ana\n"))
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string", Unique: true},
+			{Name: "nome", Type: "string"},
+		},
+	}
+
+	if _, err := ProfileFile(badPath); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("profile: expected invalid UTF-8 error citing line 2, got %v", err)
+	}
+	if _, err := CompareFiles(goodPath, badPath, schema, nil, ""); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("compare new: expected invalid UTF-8 error citing line 2, got %v", err)
+	}
+	if _, err := CompareFiles(badPath, goodPath, schema, nil, ""); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("compare old: expected invalid UTF-8 error citing line 2, got %v", err)
+	}
+}
+
+func TestCSVAcceptsUTF8BOM(t *testing.T) {
+	content := append([]byte{0xEF, 0xBB, 0xBF}, []byte("id;nome\n1;João\n")...)
+	path := writeTempBytes(t, "bom.csv", content)
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string", Required: true},
+			{Name: "nome", Type: "string", Required: true},
+		},
+	}
+
+	result, err := CheckFile(path, schema)
+	if err != nil {
+		t.Fatalf("UTF-8 BOM should be accepted: %v", err)
+	}
+	if result.Errors != 0 || result.Warnings != 0 || result.Rows != 1 || result.Columns != 2 {
+		t.Errorf("unexpected BOM result: %+v", result)
+	}
+	if profile, err := ProfileFile(path); err != nil {
+		t.Errorf("profile should accept UTF-8 BOM: %v", err)
+	} else if len(profile.Columns) != 2 || profile.Columns[0].Name != "id" {
+		t.Errorf("unexpected BOM profile: %+v", profile.Columns)
 	}
 }
 

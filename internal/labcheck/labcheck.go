@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -229,6 +230,9 @@ func readCSV(path, delimiter string) (*table, error) {
 	if err != nil {
 		return nil, err
 	}
+	if line := firstInvalidUTF8Line(raw); line > 0 {
+		return nil, fmt.Errorf("%s is not valid UTF-8 (first invalid byte on line %d); save it as \"CSV UTF-8\" and try again", path, line)
+	}
 	text := strings.TrimPrefix(string(raw), "\ufeff") // Excel BOM
 
 	delim := sniffDelimiter(text, delimiter)
@@ -251,6 +255,30 @@ func readCSV(path, delimiter string) (*table, error) {
 		header[i] = strings.TrimSpace(name)
 	}
 	return &table{header: header, rows: records[1:]}, nil
+}
+
+func firstInvalidUTF8Line(data []byte) int {
+	if utf8.Valid(data) {
+		return 0
+	}
+	line := 1
+	for i := 0; i < len(data); {
+		if data[i] == '\n' {
+			line++
+			i++
+			continue
+		}
+		if data[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && size == 1 {
+			return line
+		}
+		i += size
+	}
+	return 0
 }
 
 func sniffDelimiter(text, configured string) rune {

@@ -124,6 +124,10 @@ labcheck check examples/study.csv --schema examples/study.yaml
 labcheck check examples/study.xlsx --schema examples/study.yaml --sheet samples
 ```
 
+CSV files must be UTF-8. A file in another encoding is not converted:
+`labcheck` stops with exit code 2, points to the first invalid line and
+suggests saving it as "CSV UTF-8". UTF-8 files with BOM are accepted.
+
 Brazilian Excel exports are first class: semicolon delimiters and decimal
 commas are detected and parsed correctly. When `decimal` is `,` (or
 detected automatically from comma-decimal values), dots are accepted as
