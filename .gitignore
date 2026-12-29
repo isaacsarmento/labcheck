@@ -1,0 +1,5 @@
+/labcheck
+/labcheck.exe
+dist/
+*.out
+PLANO.md
