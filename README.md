@@ -198,39 +198,6 @@ warns when a minority group sits at least 100x away from the dominant
 cluster, for example milligrams mixed into a gram column. It is always a
 warning; use `--strict` if warnings should fail a CI run.
 
-## GitHub Action
-
-Repository datasets can validate themselves on every push with the
-official action:
-
-```yaml
-name: validate data
-
-on: [push, pull_request]
-
-jobs:
-  labcheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: isaacsarmento/labcheck@v0.1.0
-        with:
-          file: data/study.csv
-          schema: data/schema.yaml
-```
-
-| Input | Default | Description |
-| --- | --- | --- |
-| `file` | required | CSV or XLSX file to audit |
-| `schema` | required | JSON or YAML schema |
-| `sheet` | first sheet | Worksheet name for XLSX files |
-| `format` | `text` | Report format: `text`, `json`, `markdown` or `html` |
-| `strict` | `false` | Treat warnings as failures |
-| `out` | log | Write the report to this path instead of the log |
-
-The step fails on validation errors, and the Markdown report is also
-written to the job summary so it shows up on the workflow run page.
-
 ## Install
 
 Download a binary from the releases page, or build from source:

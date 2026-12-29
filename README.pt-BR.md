@@ -205,38 +205,6 @@ quando um grupo minoritário está pelo menos 100x distante do grupo dominante,
 por exemplo miligramas misturados numa coluna de gramas. É sempre um aviso;
 use `--strict` se avisos devem fazer uma execução de CI falhar.
 
-## GitHub Action
-
-Datasets em repositório podem se validar a cada push com a action oficial:
-
-```yaml
-name: validate data
-
-on: [push, pull_request]
-
-jobs:
-  labcheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: isaacsarmento/labcheck@v0.1.0
-        with:
-          file: data/study.csv
-          schema: data/schema.yaml
-```
-
-| Entrada | Padrão | Descrição |
-| --- | --- | --- |
-| `file` | obrigatório | Arquivo CSV ou XLSX para auditar |
-| `schema` | obrigatório | Schema JSON ou YAML |
-| `sheet` | primeira planilha | Nome da planilha para arquivos XLSX |
-| `format` | `text` | Formato do relatório: `text`, `json`, `markdown` ou `html` |
-| `strict` | `false` | Tratar avisos como falhas |
-| `out` | log | Escrever o relatório neste caminho em vez do log |
-
-O passo falha quando há erros de validação, e o relatório em Markdown também
-é gravado no resumo do job para aparecer na página de execução do workflow.
-
 ## Instalação
 
 Baixe um binário na página de releases ou compile a partir do código-fonte:
