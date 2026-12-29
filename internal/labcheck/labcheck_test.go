@@ -1,0 +1,108 @@
+package labcheck
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeTemp(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func rulesOf(result *Result) map[string]bool {
+	rules := make(map[string]bool)
+	for _, issue := range result.Issues {
+		rules[issue.Rule] = true
+	}
+	return rules
+}
+
+func TestCheckFindsLabProblems(t *testing.T) {
+	csvPath := writeTemp(t, "dados.csv", "amostra_id;coleta;temperatura_c;grupo\n"+
+		"A-001;2026-12-01;24,5;controle\n"+
+		"A-001;01/12/2026;25,0;controle\n"+ // duplicate id
+		"A-002;2026-13-01;;tratamento\n"+ // invalid date, missing required
+		"X9;2026-12-02;240;outro\n") // pattern, above max, not allowed
+
+	schemaPath := writeTemp(t, "schema.json", `{
+		"delimiter": ";",
+		"decimal": ",",
+		"columns": [
+			{"name": "amostra_id", "type": "string", "required": true, "unique": true, "pattern": "^A-[0-9]+$"},
+			{"name": "coleta", "type": "date", "required": true},
+			{"name": "temperatura_c", "type": "number", "required": true, "min": -10, "max": 60},
+			{"name": "grupo", "type": "string", "required": true, "allowed": ["controle", "tratamento"]}
+		]
+	}`)
+
+	schema, err := LoadSchema(schemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rules := rulesOf(result)
+	for _, want := range []string{
+		"duplicate_value", "invalid_date", "missing_required",
+		"pattern_mismatch", "above_max", "value_not_allowed",
+	} {
+		if !rules[want] {
+			t.Errorf("expected rule %q, got issues %+v", want, result.Issues)
+		}
+	}
+	if result.Errors == 0 {
+		t.Error("expected errors")
+	}
+	if result.Conformance >= 100 {
+		t.Errorf("expected conformance below 100, got %v", result.Conformance)
+	}
+}
+
+func TestCheckCleanFilePasses(t *testing.T) {
+	csvPath := writeTemp(t, "ok.csv", "id,valor\n1,10\n2,20\n")
+	schema := &Schema{Columns: []Column{
+		{Name: "id", Type: "integer", Required: true, Unique: true},
+		{Name: "valor", Type: "number", Required: true},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 0 || result.Warnings != 0 {
+		t.Errorf("expected a clean result, got %+v", result.Issues)
+	}
+	if result.Conformance != 100 {
+		t.Errorf("expected 100%% conformance, got %v", result.Conformance)
+	}
+}
+
+func TestProfileInfersTypes(t *testing.T) {
+	csvPath := writeTemp(t, "dados.csv", "id;temperatura;grupo\n1;24,5;controle\n2;25,0;tratamento\n")
+
+	profile, err := ProfileFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profile.Columns) != 3 {
+		t.Fatalf("expected 3 columns, got %d", len(profile.Columns))
+	}
+	if profile.Columns[0].Type != "integer" {
+		t.Errorf("id should be integer, got %s", profile.Columns[0].Type)
+	}
+	if profile.Columns[1].Type != "number" {
+		t.Errorf("temperatura should be number, got %s", profile.Columns[1].Type)
+	}
+	if profile.Columns[2].Type != "string" {
+		t.Errorf("grupo should be string, got %s", profile.Columns[2].Type)
+	}
+}
