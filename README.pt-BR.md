@@ -137,12 +137,42 @@ decimal), pontos são aceitos como separadores de milhar apenas em
 agrupamentos válidos como `1.234,56`; valores malformados como `12.5` ou
 `1.23,4` são reportados como `invalid_number` em vez de serem
 reinterpretados em silêncio. Um `decimal` explícito `.` rejeita vírgulas.
-Em arquivos XLSX, `delimiter` é ignorado; células numéricas são lidas pelo
-valor armazenado e formatadas com a configuração `decimal` do schema,
-enquanto datas e textos usam o valor exibido. Rode
-`labcheck profile data.csv --format json` para gerar um schema sugerido a
-partir de um arquivo existente e depois edite para deixar só as regras que
-você quer.
+
+### Células XLSX
+
+Em arquivos XLSX, `delimiter` é ignorado. Os valores vêm dos dados
+armazenados na célula, nunca do texto exibido pelo Excel, então a validação
+não depende do idioma nem do formato de exibição da máquina que abre o
+arquivo.
+
+- Células numéricas mantêm o número armazenado e são formatadas com a
+  configuração `decimal` do schema. Um número com formato Geral continua
+  número: um serial de data sem formato de data não é adivinhado como data.
+- Células de data são identificadas pelo tipo da célula (`t="d"`), pelo
+  serial armazenado e pelo formato numérico (IDs nativos de data/hora ou
+  código de formato personalizado). Seriais de data usam o sistema de datas
+  1900 ou 1904 da pasta de trabalho. Um valor só de data vira `YYYY-MM-DD`;
+  um valor com fração de dia vira `YYYY-MM-DD HH:MM:SS` (segundos
+  fracionários são mantidos quando presentes); uma célula só de hora vira
+  `HH:MM:SS`. Os valores são interpretados em UTC.
+- Células tipadas como data são valores `date` válidos independentemente
+  dos `formats` da coluna; `formats` valida apenas valores textuais, como
+  células CSV e células de texto do XLSX. O formato exibido na célula
+  (`12-01-26`, `12/01/2026`) nunca é interpretado, então dia e mês não
+  podem ser trocados. Seriais inválidos (valores negativos, o serial 60 do
+  29 de fevereiro inexistente de 1900 ou valores depois de 9999-12-31) são
+  reportados como `invalid_date` com o valor armazenado. Listas
+  permitidas, padrões, chaves únicas e `compare` veem a string canônica.
+- Células de texto mantêm o texto armazenado e células booleanas viram
+  `true` ou `false`. Células de fórmula usam o resultado em cache:
+  resultados numéricos seguem as regras de número e data, resultados de
+  texto continuam texto e uma fórmula sem resultado em cache fica vazia.
+  Células de erro mantêm o código armazenado (como `#DIV/0!`) e falham nas
+  verificações de número e data.
+
+Rode `labcheck profile data.csv --format json` para gerar um schema
+sugerido a partir de um arquivo existente e depois edite para deixar só as
+regras que você quer.
 
 ## Comparar duas versões
 

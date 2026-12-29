@@ -203,10 +203,12 @@ func comparisonKind(columnType string) string {
 }
 
 // table is a parsed input file: the header plus data rows. It is shared by
-// the CSV and XLSX readers.
+// the CSV and XLSX readers. dates records cells read from XLSX date metadata
+// so format rules do not re-parse their canonical ISO representation.
 type table struct {
 	header []string
 	rows   [][]string
+	dates  map[cellPos]cellDate
 }
 
 func readTable(path, delimiter, decimal, sheet string) (*table, error) {
@@ -470,7 +472,7 @@ func compareValues(operator string, cmp int) bool {
 	return false
 }
 
-func compareRuleValues(schema *Schema, leftCol, rightCol Column, leftValue, rightValue string) (int, bool) {
+func compareRuleValues(schema *Schema, leftCol, rightCol Column, leftValue, rightValue string, leftDate, rightDate *cellDate) (int, bool) {
 	switch comparisonKind(leftCol.Type) {
 	case "number":
 		left, err := schema.parseNumber(leftValue)
@@ -490,11 +492,11 @@ func compareRuleValues(schema *Schema, leftCol, rightCol Column, leftValue, righ
 			return 0, true
 		}
 	case "date":
-		left, err := parseDateValue(leftValue, leftCol.Formats)
+		left, err := ruleDateValue(leftValue, leftCol.Formats, leftDate)
 		if err != nil {
 			return 0, false
 		}
-		right, err := parseDateValue(rightValue, rightCol.Formats)
+		right, err := ruleDateValue(rightValue, rightCol.Formats, rightDate)
 		if err != nil {
 			return 0, false
 		}
@@ -508,6 +510,13 @@ func compareRuleValues(schema *Schema, leftCol, rightCol Column, leftValue, righ
 		}
 	}
 	return 0, false
+}
+
+func ruleDateValue(value string, formats []string, typed *cellDate) (time.Time, error) {
+	if typed != nil {
+		return typed.value, nil
+	}
+	return parseDateValue(value, formats)
 }
 
 func parseBool(value string) error {
@@ -637,9 +646,11 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 				}
 				numeric[col.Name] = append(numeric[col.Name], point{line: line, value: n, raw: raw})
 			case "date":
-				if err := parseDate(value, col.Formats); err != nil {
-					add("error", "invalid_date", line, col.Name, raw,
-						"value does not match the expected date format")
+				if _, typed := t.dateAt(r, index[col.Name]); !typed {
+					if err := parseDate(value, col.Formats); err != nil {
+						add("error", "invalid_date", line, col.Name, raw,
+							"value does not match the expected date format")
+					}
 				}
 			case "boolean":
 				if err := parseBool(value); err != nil {
@@ -701,7 +712,14 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 			if schema.isMissing(leftValue) || schema.isMissing(rightValue) {
 				continue
 			}
-			cmp, valid := compareRuleValues(schema, columnsByName[rule.Left], columnsByName[rule.Right], leftValue, rightValue)
+			var leftDate, rightDate *cellDate
+			if d, ok := t.dateAt(r, index[rule.Left]); ok {
+				leftDate = &d
+			}
+			if d, ok := t.dateAt(r, index[rule.Right]); ok {
+				rightDate = &d
+			}
+			cmp, valid := compareRuleValues(schema, columnsByName[rule.Left], columnsByName[rule.Right], leftValue, rightValue, leftDate, rightDate)
 			if !valid || compareValues(rule.Operator, cmp) {
 				continue
 			}

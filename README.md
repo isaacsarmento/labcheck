@@ -134,11 +134,38 @@ detected automatically from comma-decimal values), dots are accepted as
 thousands separators only in valid groups such as `1.234,56`; malformed
 values like `12.5` or `1.23,4` are reported as `invalid_number` instead of
 being silently reinterpreted. An explicit `decimal` of `.` rejects commas.
-In XLSX files, `delimiter` is ignored; numeric cells are read by their
-stored value and formatted with the schema's `decimal` setting, while
-dates and text cells use their displayed values. Run
-`labcheck profile data.csv --format json` to get a suggested schema from
-an existing file, then edit it down to the rules you mean.
+
+### XLSX cells
+
+In XLSX files, `delimiter` is ignored. Values come from the stored cell
+data, never from Excel's displayed strings, so validation does not depend
+on the locale or display format of the machine that opens the file.
+
+- Numeric cells keep the stored number and are formatted with the schema's
+  `decimal` setting. A number with the General format stays a number: a
+  date serial stored without a date format is not guessed to be a date.
+- Date cells are identified from the cell type (`t="d"`), the stored serial
+  and the number format (built-in date/time IDs or a custom format code).
+  Serial dates use the workbook's 1900 or 1904 date system. A date-only
+  value becomes `YYYY-MM-DD`; a value with a time fraction becomes
+  `YYYY-MM-DD HH:MM:SS` (fractional seconds are kept when present); a
+  time-only cell becomes `HH:MM:SS`. Values are interpreted in UTC.
+- Typed date cells are valid `date` values regardless of the column's
+  `formats`; `formats` validates only textual values such as CSV cells and
+  XLSX text cells. A cell's display format (`12-01-26`, `12/01/2026`) is
+  never parsed, so day and month cannot be swapped. Invalid serials
+  (negative values, serial 60 from 1900's nonexistent 29 February, or
+  values past 9999-12-31) are reported as `invalid_date` with the stored
+  value. Allowed lists, patterns, unique checks and `compare` see the
+  canonical string.
+- Text cells keep their stored text, and boolean cells become `true` or
+  `false`. Formula cells use the cached result: numeric cached results
+  follow the number and date rules, string cached results stay text, and a
+  formula without a cached result is empty. Error cells keep the stored
+  error code (such as `#DIV/0!`) and fail number and date checks.
+
+Run `labcheck profile data.csv --format json` to get a suggested schema
+from an existing file, then edit it down to the rules you mean.
 
 ## Compare two versions
 

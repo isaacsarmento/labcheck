@@ -50,7 +50,7 @@ func ProfileFileSheet(path, sheet string) (*Profile, error) {
 		allNumber, allInteger, allDate, allBool := true, true, true, true
 		seen := 0
 
-		for _, row := range t.rows {
+		for r, row := range t.rows {
 			if c >= len(row) {
 				cp.Missing++
 				continue
@@ -70,7 +70,7 @@ func ProfileFileSheet(path, sheet string) (*Profile, error) {
 			} else {
 				allNumber, allInteger = false, false
 			}
-			if parseDate(value, nil) != nil {
+			if _, typedDate := t.dateAt(r, c); !typedDate && parseDate(value, nil) != nil {
 				allDate = false
 			}
 			if parseBool(value) != nil {
