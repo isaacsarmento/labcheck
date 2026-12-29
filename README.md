@@ -128,6 +128,13 @@ CSV files must be UTF-8. A file in another encoding is not converted:
 `labcheck` stops with exit code 2, points to the first invalid line and
 suggests saving it as "CSV UTF-8". UTF-8 files with BOM are accepted.
 
+If you omit `delimiter`, labcheck tries comma, semicolon and tab in that
+order. It ignores separators inside quotes and considers only delimiters
+that split the header. It prefers the one that gives the most rows with
+the same column count as the header in the first ten data records. Ties
+favour the wider header, then the order above. A single column defaults
+to comma. Set `delimiter` explicitly to skip detection.
+
 Brazilian Excel exports are first class: semicolon delimiters and decimal
 commas are detected and parsed correctly. When `decimal` is `,` (or
 detected automatically from comma-decimal values), dots are accepted as
