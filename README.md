@@ -65,7 +65,9 @@ YAML, and every other extension is parsed as JSON. The examples
 `examples/schema.json` and `examples/schema.yaml` are equivalent. A date
 column accepts any layout listed in `formats`; a value that matches none is
 reported as `invalid_date`. Numeric `min` and `max` bounds must be finite
-values.
+values. Unknown fields are rejected at every level in both JSON and YAML,
+so a typo like `requird` stops with exit code 2 instead of silently
+disabling a rule.
 
 ```yaml
 delimiter: ";"

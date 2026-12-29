@@ -67,7 +67,9 @@ são lidos como YAML, e qualquer outra extensão é lida como JSON. Os exemplos
 `examples/schema.json` e `examples/schema.yaml` são equivalentes. Uma coluna
 de data aceita qualquer layout listado em `formats`; um valor que não casa com
 nenhum é reportado como `invalid_date`. Limites `min` e `max` numéricos
-precisam ser finitos.
+precisam ser finitos. Campos desconhecidos são recusados em todos os níveis
+nos dois formatos, então um erro de digitação como `requird` para com código
+de saída 2 em vez de desativar uma regra em silêncio.
 
 ```yaml
 delimiter: ";"

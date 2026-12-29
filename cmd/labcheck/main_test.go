@@ -85,6 +85,23 @@ func TestRunCheckExitCodesAndStrict(t *testing.T) {
 	}
 }
 
+func TestRunRejectsUnknownSchemaFields(t *testing.T) {
+	csvPath := writeMainTemp(t, "dados.csv", "id\n1\n")
+	jsonSchemaPath := writeMainTemp(t, "schema.json",
+		`{"columns":[{"name":"id","type":"string","unique":true,"requird":true}]}`)
+	yamlSchemaPath := writeMainTemp(t, "schema.yaml",
+		"columns:\n  - name: id\n    type: string\n    unique: true\n    requird: true\n")
+
+	for _, schemaPath := range []string{jsonSchemaPath, yamlSchemaPath} {
+		if code := run([]string{"check", csvPath, "--schema", schemaPath}); code != 2 {
+			t.Errorf("check with %s: expected exit 2 for unknown field, got %d", schemaPath, code)
+		}
+		if code := run([]string{"compare", csvPath, csvPath, "--schema", schemaPath}); code != 2 {
+			t.Errorf("compare with %s: expected exit 2 for unknown field, got %d", schemaPath, code)
+		}
+	}
+}
+
 func TestRunUsageExitCodes(t *testing.T) {
 	if code := run([]string{"version"}); code != 0 {
 		t.Errorf("expected exit 0 for version, got %d", code)

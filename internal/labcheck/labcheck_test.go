@@ -1,6 +1,7 @@
 package labcheck
 
 import (
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -948,6 +949,84 @@ func TestMissingMarkersStillMissingAfterNonFiniteRejection(t *testing.T) {
 	last := result.Issues[3]
 	if last.Rule != "invalid_number" || last.Line != 5 || last.Value != "NaN" {
 		t.Errorf("expected invalid_number for NaN on line 5, got %+v", last)
+	}
+}
+
+func TestLoadSchemaRejectsUnknownFields(t *testing.T) {
+	cases := []struct {
+		name  string
+		file  string
+		field string
+		body  string
+	}{
+		{
+			"json top-level", "top.json", "unknown_top",
+			`{"unknown_top": true, "columns":[{"name":"id","type":"string"}]}`,
+		},
+		{
+			"json column", "column.json", "requird",
+			`{"columns":[{"name":"id","type":"string","requird":true}]}`,
+		},
+		{
+			"json cross-field", "cross.json", "typo",
+			`{"columns":[{"name":"a","type":"number"},{"name":"b","type":"number"}],` +
+				`"cross_field_rules":[{"left":"a","operator":">","right":"b","typo":true}]}`,
+		},
+		{
+			"yaml top-level", "top.yaml", "unknown_top",
+			"unknown_top: true\ncolumns:\n  - name: id\n    type: string\n",
+		},
+		{
+			"yaml column", "column.yaml", "requird",
+			"columns:\n  - name: id\n    type: string\n    requird: true\n",
+		},
+		{
+			"yaml cross-field", "cross.yaml", "typo",
+			"columns:\n  - name: a\n    type: number\n  - name: b\n    type: number\n" +
+				"cross_field_rules:\n  - left: a\n    operator: \">\"\n    right: b\n    typo: true\n",
+		},
+	}
+	for _, tc := range cases {
+		path := writeTemp(t, tc.file, tc.body)
+		_, err := LoadSchema(path)
+		if err == nil {
+			t.Errorf("%s: expected an unknown-field schema error", tc.name)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("%s: expected error to mention %q, got %v", tc.name, tc.field, err)
+		}
+	}
+}
+
+func TestSuggestedSchemaFromProfileLoads(t *testing.T) {
+	csvPath := writeTemp(t, "profile.csv", "id;temperature;group\n"+
+		"1;24,5;control\n"+
+		"2;25,0;treatment\n")
+	profile, err := ProfileFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := RenderProfile(profile, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output struct {
+		Schema json.RawMessage `json:"suggested_schema"`
+	}
+	if err := json.Unmarshal([]byte(rendered), &output); err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Schema) == 0 {
+		t.Fatal("profile JSON did not include suggested_schema")
+	}
+	schemaPath := writeTemp(t, "suggested.json", string(output.Schema))
+	schema, err := LoadSchema(schemaPath)
+	if err != nil {
+		t.Fatalf("suggested schema was rejected: %v", err)
+	}
+	if len(schema.Columns) != 3 {
+		t.Errorf("expected 3 columns from suggested schema, got %+v", schema.Columns)
 	}
 }
 

@@ -3,6 +3,7 @@
 package labcheck
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -77,11 +78,29 @@ func LoadSchema(path string) (*Schema, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".yaml", ".yml":
-		if err := yaml.Unmarshal(data, &schema); err != nil {
+		decoder := yaml.NewDecoder(bytes.NewReader(data))
+		decoder.KnownFields(true)
+		if err := decoder.Decode(&schema); err != nil {
+			return nil, fmt.Errorf("invalid YAML: %w", err)
+		}
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			if err == nil {
+				return nil, fmt.Errorf("invalid YAML: multiple documents are not supported")
+			}
 			return nil, fmt.Errorf("invalid YAML: %w", err)
 		}
 	default:
-		if err := json.Unmarshal(data, &schema); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&schema); err != nil {
+			return nil, fmt.Errorf("invalid JSON: %w", err)
+		}
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			if err == nil {
+				return nil, fmt.Errorf("invalid JSON: multiple values are not supported")
+			}
 			return nil, fmt.Errorf("invalid JSON: %w", err)
 		}
 	}
