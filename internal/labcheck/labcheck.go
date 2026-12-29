@@ -481,7 +481,7 @@ func parseDate(value string, formats []string) error {
 
 func parseDateValue(value string, formats []string) (time.Time, error) {
 	if len(formats) == 0 {
-		formats = []string{"2006-01-02", "02/01/2006", "2006-01-02 15:04:05", time.RFC3339}
+		formats = []string{"2006-01-02", "02/01/2006", "02/01/2006 15:04:05", "2006-01-02 15:04:05", time.RFC3339}
 	}
 	for _, layout := range formats {
 		if t, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
