@@ -55,6 +55,7 @@ The example data has planted errors, so `check` on it must exit with code 1. Tha
 - Add a body when the why is not obvious: the problem, the approach and any trade-off, wrapped at 72 characters. Mark breaking changes with a `BREAKING CHANGE:` footer. Reference issues with `Refs #123`, and use `Fixes #123` only when the commit truly closes the issue.
 - Before committing, review `git status`, `git diff` and `git diff --staged`. Stage explicit paths, never blind `git add .`. Run `gofmt`, `go vet ./...` and `go test ./...` first.
 - Never commit secrets, tokens, `.env` files, binaries, build output or real lab data. Sample data in the repository is synthetic only.
+- Never add AI or bot co-author trailers to commits. Commit messages list human authors only.
 - Never use `--no-verify`, never force-push `main`, and never amend or rebase a branch someone else may have pulled.
 - Push the branch and open a pull request with a summary, the test evidence and sample output when behavior changes. Merge only with green CI and the owner's approval, prefer squash merge, and keep `main` history linear.
 - Tag releases with semantic versioning, for example `v0.1.0`. A fix bumps patch, a new feature bumps minor, a breaking change bumps major.
