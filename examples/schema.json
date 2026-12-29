@@ -1,0 +1,1 @@
+{"columns":[{"name":"amostra_id","pattern":"^A-[0-9]+$","required":true,"type":"string","unique":true},{"formats":["2006-01-02","02/01/2006"],"name":"coleta","required":true,"type":"date"},{"max":60,"min":-10,"name":"temperatura_c","required":true,"type":"number"},{"allowed":["controle","tratamento"],"name":"grupo","required":true,"type":"string"}],"decimal":",","delimiter":";"}
