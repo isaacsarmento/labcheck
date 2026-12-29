@@ -332,3 +332,79 @@ func TestRenderComparisonFormats(t *testing.T) {
 		t.Errorf("expected unknown format error, got %v", err)
 	}
 }
+
+func TestRenderComparisonMarkdownEscapesDynamicValues(t *testing.T) {
+	cmp := &Comparison{
+		OldFile: "v1`old\r\n.csv",
+		NewFile: "v2|new.csv",
+		Key:     []string{"id`x", "grupo\nx"},
+		Columns: []string{"id`x", "grupo\nx", "va|l`or", "nota\\x"},
+		OldRows: 2,
+		NewRows: 3,
+		Changed: []ChangedRow{{
+			OldLine: 2,
+			NewLine: 2,
+			Key:     map[string]string{"id`x": "a|b", "grupo\nx": "g\\|x"},
+			Changes: []CellChange{
+				{Column: "va|l`or", Old: "1\r\n2", New: "3|4"},
+				{Column: "nota\\x", Old: "<b>old</b>", New: "novo `ok`"},
+			},
+		}},
+		Added: []RowDiff{{
+			Line: 3,
+			Key:  map[string]string{"id`x": "c|d", "grupo\nx": "linha1\nlinha2"},
+			Values: map[string]string{
+				"id`x":     "c|d",
+				"grupo\nx": "linha1\nlinha2",
+				"va|l`or":  "5\\|6",
+				"nota\\x":  "<script>alert(1)</script>",
+			},
+		}},
+		Removed: []RowDiff{{
+			Line: 4,
+			Key:  map[string]string{"id`x": "e`f", "grupo\nx": "g|h"},
+			Values: map[string]string{
+				"id`x":     "e`f",
+				"grupo\nx": "g|h",
+				"va|l`or":  "7\r\n8",
+				"nota\\x":  "texto\\|fim",
+			},
+		}},
+		AddedColumns:   []string{"peso|`x", "obs\n2"},
+		RemovedColumns: []string{"antigo`x"},
+	}
+
+	markdown, err := RenderComparison(cmp, "markdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"- Old file: ``v1`old .csv`` (2 rows)\n",
+		"- New file: `v2|new.csv` (3 rows)\n",
+		"- Key: ``id`x, grupo x``\n",
+		"Columns added: ``peso|`x``, `obs 2`\n\n",
+		"Columns removed: ``antigo`x``\n\n",
+		"| id`x=a\\|b, grupo x=g\\\\\\|x | 2 | 2 | va\\|l`or | 1 2 | 3\\|4 |",
+		"| id`x=a\\|b, grupo x=g\\\\\\|x | 2 | 2 | nota\\\\x | <b>old</b> | novo `ok` |",
+		"| 3 | id`x=c\\|d, grupo x=linha1 linha2 | 5\\\\\\|6 | <script>alert(1)</script> |",
+		"| 4 | id`x=e`f, grupo x=g\\|h | 7 8 | texto\\\\\\|fim |",
+	} {
+		if !strings.Contains(markdown, want) {
+			t.Errorf("comparison markdown missing %q:\n%s", want, markdown)
+		}
+	}
+	for _, unwanted := range []string{"&lt;", "&gt;", "&amp;", "\r"} {
+		if strings.Contains(markdown, unwanted) {
+			t.Errorf("comparison markdown contains %q:\n%s", unwanted, markdown)
+		}
+	}
+
+	shapes := markdownTableShapes(markdown)
+	if len(shapes) != 3 {
+		t.Fatalf("expected 3 markdown tables, got %d:\n%s", len(shapes), markdown)
+	}
+	assertMarkdownTableShape(t, markdown, shapes[0], 4, 6)
+	assertMarkdownTableShape(t, markdown, shapes[1], 3, 4)
+	assertMarkdownTableShape(t, markdown, shapes[2], 3, 4)
+}

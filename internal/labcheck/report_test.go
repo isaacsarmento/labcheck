@@ -128,3 +128,140 @@ func TestRenderReportFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderMarkdownReportEscapesDynamicValues(t *testing.T) {
+	result := &Result{
+		File:        "dados`<script>\r\n.csv",
+		Rows:        3,
+		Columns:     2,
+		Errors:      2,
+		Warnings:    1,
+		Conformance: 33.3,
+		Issues: []Issue{
+			{
+				Severity: "error",
+				Rule:     "value_not_allowed",
+				Line:     2,
+				Column:   "co|l`una",
+				Value:    `a\|b`,
+				Message:  "value | `x` <b>html</b>\r\nsecond line",
+			},
+			{
+				Severity: "error",
+				Rule:     "cross_field_violation",
+				Line:     3,
+				Column:   "valor\ncol",
+				Value:    "linha1\nlinha2",
+				Message:  "left > right does not hold (left=linha1\nlinha2, right=a|b)",
+			},
+			{
+				Severity: "warning",
+				Rule:     "possible_outlier",
+				Line:     4,
+				Column:   "valor",
+				Value:    "999",
+				Message:  "value is far from the rest of the column, check for a unit mix-up",
+			},
+		},
+	}
+
+	report, err := Render(result, "markdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"- File: ``dados`<script> .csv``\n",
+		"| error | 2 | co\\|l`una | value_not_allowed | a\\\\\\|b | value \\| `x` <b>html</b> second line |",
+		"| error | 3 | valor col | cross_field_violation | linha1 linha2 | left > right does not hold (left=linha1 linha2, right=a\\|b) |",
+		"| warning | 4 | valor | possible_outlier | 999 | value is far from the rest of the column, check for a unit mix-up |",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("markdown report missing %q:\n%s", want, report)
+		}
+	}
+	for _, unwanted := range []string{"&lt;", "&gt;", "&amp;", "\r"} {
+		if strings.Contains(report, unwanted) {
+			t.Errorf("markdown report contains %q:\n%s", unwanted, report)
+		}
+	}
+
+	shapes := markdownTableShapes(report)
+	if len(shapes) != 1 {
+		t.Fatalf("expected 1 markdown table, got %d:\n%s", len(shapes), report)
+	}
+	assertMarkdownTableShape(t, report, shapes[0], 5, 6)
+}
+
+func TestMarkdownCodeSpanEscapesBackticksAndNewlines(t *testing.T) {
+	cases := map[string]string{
+		"plain":          "`plain`",
+		"a|b":            "`a|b`",
+		"`x`":            "`` `x` ``",
+		"a\r\nb":         "`a b`",
+		" x ":            "`  x  `",
+		"id`x, grupo\nx": "``id`x, grupo x``",
+	}
+	for input, want := range cases {
+		if got := mdCode(input); got != want {
+			t.Errorf("mdCode(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func markdownTableShapes(markdown string) [][]int {
+	var shapes [][]int
+	inTable := false
+	for _, line := range strings.Split(markdown, "\n") {
+		if strings.HasPrefix(line, "|") {
+			if !inTable {
+				shapes = append(shapes, nil)
+				inTable = true
+			}
+			shapes[len(shapes)-1] = append(shapes[len(shapes)-1], len(markdownTableCells(line)))
+		} else {
+			inTable = false
+		}
+	}
+	return shapes
+}
+
+func markdownTableCells(line string) []string {
+	var cells []string
+	var cell strings.Builder
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			cell.WriteByte(line[i])
+			if i+1 < len(line) {
+				i++
+				cell.WriteByte(line[i])
+			}
+		case '|':
+			cells = append(cells, cell.String())
+			cell.Reset()
+		default:
+			cell.WriteByte(line[i])
+		}
+	}
+	cells = append(cells, cell.String())
+	if len(cells) > 0 && cells[0] == "" {
+		cells = cells[1:]
+	}
+	if len(cells) > 0 && cells[len(cells)-1] == "" {
+		cells = cells[:len(cells)-1]
+	}
+	return cells
+}
+
+func assertMarkdownTableShape(t *testing.T, markdown string, shape []int, rows, columns int) {
+	t.Helper()
+	if len(shape) != rows {
+		t.Errorf("markdown table has %d rows, want %d:\n%s", len(shape), rows, markdown)
+	}
+	for i, got := range shape {
+		if got != columns {
+			t.Errorf("markdown table row %d has %d columns, want %d:\n%s", i+1, got, columns, markdown)
+		}
+	}
+}

@@ -53,8 +53,8 @@ func renderText(r *Result) string {
 func renderMarkdown(r *Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# labcheck report\n\n")
-	fmt.Fprintf(&b, "- File: `%s`\n- Rows: %d\n- Columns: %d\n- Errors: %d\n- Warnings: %d\n- Conformance: %.1f%% of rows\n\n",
-		r.File, r.Rows, r.Columns, r.Errors, r.Warnings, r.Conformance)
+	fmt.Fprintf(&b, "- File: %s\n- Rows: %d\n- Columns: %d\n- Errors: %d\n- Warnings: %d\n- Conformance: %.1f%% of rows\n\n",
+		mdCode(r.File), r.Rows, r.Columns, r.Errors, r.Warnings, r.Conformance)
 	if len(r.Issues) == 0 {
 		b.WriteString("No issues found.\n")
 		return b.String()
@@ -63,8 +63,8 @@ func renderMarkdown(r *Result) string {
 	b.WriteString("| --- | ---: | --- | --- | --- | --- |\n")
 	for _, issue := range r.Issues {
 		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s |\n",
-			issue.Severity, issue.Line, issue.Column, issue.Rule,
-			strings.ReplaceAll(issue.Value, "|", "\\|"), issue.Message)
+			mdCell(issue.Severity), issue.Line, mdCell(issue.Column), mdCell(issue.Rule),
+			mdCell(issue.Value), mdCell(issue.Message))
 	}
 	return b.String()
 }
@@ -182,16 +182,16 @@ func renderComparisonText(c *Comparison) string {
 func renderComparisonMarkdown(c *Comparison) string {
 	var b strings.Builder
 	b.WriteString("# labcheck comparison\n\n")
-	fmt.Fprintf(&b, "- Old file: `%s` (%d %s)\n", c.OldFile, c.OldRows, plural(c.OldRows, "row"))
-	fmt.Fprintf(&b, "- New file: `%s` (%d %s)\n", c.NewFile, c.NewRows, plural(c.NewRows, "row"))
-	fmt.Fprintf(&b, "- Key: `%s`\n", strings.Join(c.Key, ", "))
+	fmt.Fprintf(&b, "- Old file: %s (%d %s)\n", mdCode(c.OldFile), c.OldRows, plural(c.OldRows, "row"))
+	fmt.Fprintf(&b, "- New file: %s (%d %s)\n", mdCode(c.NewFile), c.NewRows, plural(c.NewRows, "row"))
+	fmt.Fprintf(&b, "- Key: %s\n", mdCode(strings.Join(c.Key, ", ")))
 	fmt.Fprintf(&b, "- Unchanged: %d\n- Changed: %d\n- Added: %d\n- Removed: %d\n\n",
 		c.Unchanged, len(c.Changed), len(c.Added), len(c.Removed))
 	if len(c.AddedColumns) > 0 {
-		fmt.Fprintf(&b, "Columns added: `%s`\n\n", strings.Join(c.AddedColumns, "`, `"))
+		fmt.Fprintf(&b, "Columns added: %s\n\n", mdCodeList(c.AddedColumns))
 	}
 	if len(c.RemovedColumns) > 0 {
-		fmt.Fprintf(&b, "Columns removed: `%s`\n\n", strings.Join(c.RemovedColumns, "`, `"))
+		fmt.Fprintf(&b, "Columns removed: %s\n\n", mdCodeList(c.RemovedColumns))
 	}
 	if !c.HasChanges() {
 		b.WriteString("No changes found.\n")
@@ -268,9 +268,57 @@ func isKeyColumn(key []string, column string) bool {
 }
 
 func mdCell(s string) string {
-	s = strings.ReplaceAll(s, "|", "\\|")
-	s = strings.ReplaceAll(s, "\n", " ")
-	return s
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			b.WriteString(`\\`)
+		case '|':
+			b.WriteString(`\|`)
+		case '\r':
+			if i+1 < len(s) && s[i+1] == '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+		case '\n':
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func mdCode(s string) string {
+	s = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
+	longest := 0
+	run := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	needsPad := s != "" && strings.Trim(s, " ") != "" &&
+		(s[0] == '`' || s[len(s)-1] == '`' || s[0] == ' ' || s[len(s)-1] == ' ')
+	if needsPad {
+		return fence + " " + s + " " + fence
+	}
+	return fence + s + fence
+}
+
+func mdCodeList(items []string) string {
+	parts := make([]string, len(items))
+	for i, item := range items {
+		parts[i] = mdCode(item)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func plural(n int, word string) string {
