@@ -23,6 +23,7 @@ Then enforce the rules your study actually has:
 labcheck check dados.csv --schema schema.json
 labcheck check dados.csv --schema schema.yaml
 labcheck check dados.csv --schema schema.json --format markdown --out report.md
+labcheck check dados.csv --schema schema.json --format html --out report.html
 labcheck check dados.csv --schema schema.json --format json
 ```
 
@@ -123,6 +124,37 @@ the schema's `decimal` setting, while dates and text cells use their
 displayed values. Run `labcheck profile --format json` to get a suggested
 schema from an existing file, then edit it down to the rules you mean.
 
+## Compare two versions
+
+`compare` matches rows from two collections by a key and reports what was
+added, removed or changed between them. The key is inferred from the
+schema: the single column marked `unique`, otherwise the first entry in
+`unique_keys`. Pass `--key` to choose one or more columns explicitly.
+
+```sh
+labcheck compare dados_v1.csv dados_v2.csv --schema schema.json
+labcheck compare dados_v1.csv dados_v2.csv --schema schema.json --format markdown --out diff.md
+labcheck compare v1.xlsx v2.xlsx --schema schema.yaml --sheet dados --key amostra_id
+```
+
+```text
+labcheck compare: v1.csv -> v2.csv
+key: amostra_id
+old: 4 rows, new: 4 rows, 1 unchanged, 2 changed, 1 added, 1 removed
+
+CHANGED line 3 -> line 3 (amostra_id=A-002)
+  temperatura_c: "25,1" -> "25,9"
+ADDED   line 5 (amostra_id=A-005)
+  coleta="2026-12-04", temperatura_c="25,0", grupo="controle"
+REMOVED line 4 (amostra_id=A-003)
+  coleta="2026-12-02", temperatura_c="24,8", grupo="tratamento"
+```
+
+Exit codes follow the `diff` convention: `0` when both files match, `1`
+when differences are found, `2` for usage, file, key or schema errors.
+Duplicate or missing keys stop the comparison instead of guessing which
+row is which.
+
 ## Checks
 
 - CSV and XLSX input, with `--sheet` to select a worksheet
@@ -140,11 +172,46 @@ schema from an existing file, then edit it down to the rules you mean.
 - Possible unit mix-ups by magnitude clustering (`possible_unit_mixup`),
   reported as warnings and never as errors
 - Conformance percentage, so a study can track data quality over time
+- HTML report ready to attach to a research write-up
+- Version comparison between two collections (`compare`)
 
 The `possible_unit_mixup` rule groups numeric values by magnitude and
 warns when a minority group sits at least 100x away from the dominant
 cluster, for example milligrams mixed into a gram column. It is always a
 warning; use `--strict` if warnings should fail a CI run.
+
+## GitHub Action
+
+Repository datasets can validate themselves on every push with the
+official action:
+
+```yaml
+name: validate data
+
+on: [push, pull_request]
+
+jobs:
+  labcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: isaacsarmento/labcheck@v0.3.0
+        with:
+          file: data/estudo.csv
+          schema: data/schema.yaml
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `file` | required | CSV or XLSX file to audit |
+| `schema` | required | JSON or YAML schema |
+| `sheet` | first sheet | Worksheet name for XLSX files |
+| `format` | `text` | Report format: `text`, `json`, `markdown` or `html` |
+| `strict` | `false` | Treat warnings as failures |
+| `out` | log | Write the report to this path instead of the log |
+
+The step fails on validation errors, and the Markdown report is also
+written to the job summary so it shows up on the workflow run page.
 
 ## Install
 
@@ -153,10 +220,6 @@ Download a binary from the releases page, or build from source:
 ```sh
 go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
 ```
-
-## Roadmap
-
-- A GitHub Action so a dataset repository validates itself on every push
 
 ## License
 
