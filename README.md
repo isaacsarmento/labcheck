@@ -1,0 +1,99 @@
+# labcheck
+
+Audit a research spreadsheet before it quietly breaks your analysis.
+
+`labcheck` is a single-binary CLI written in Go. Point it at a CSV file and
+it reports duplicate sample IDs, missing required values, mixed date
+formats, values outside the allowed range, unknown categories and
+possible unit mix-ups, each one with the exact line and column. It never
+modifies your file and it runs fully offline, which matters when the data
+cannot leave the lab.
+
+## Quick start
+
+First look at a file you just received, with zero configuration:
+
+```sh
+labcheck profile dados.csv
+```
+
+Then enforce the rules your study actually has:
+
+```sh
+labcheck check dados.csv --schema schema.json
+labcheck check dados.csv --schema schema.json --format markdown --out report.md
+labcheck check dados.csv --schema schema.json --format json
+```
+
+Example output:
+
+```text
+labcheck: dados.csv
+6 rows, 4 columns, 4 errors, 0 warnings, 33.3% of rows conform
+
+ERROR   line 4, column amostra_id [duplicate_value] value already appears on line 3 (value: "A-002")
+ERROR   line 5, column temperatura_c [missing_required] required value is empty
+ERROR   line 6, column temperatura_c [above_max] value 245 is above the maximum 60 (value: "245")
+ERROR   line 7, column grupo [value_not_allowed] value is not in the allowed list: controle, tratamento (value: "placebo")
+```
+
+Exit codes are made for scripts and CI: `0` when the file conforms, `1`
+when validation errors are found, `2` for usage, file or schema errors.
+Warnings only fail the run with `--strict`.
+
+## Schema
+
+The schema is a small JSON file that lives next to your data, so the rules
+are versioned with the study instead of living in someone's head.
+
+```json
+{
+  "delimiter": ";",
+  "decimal": ",",
+  "columns": [
+    {"name": "amostra_id", "type": "string", "required": true, "unique": true, "pattern": "^A-[0-9]+$"},
+    {"name": "coleta", "type": "date", "required": true, "formats": ["2006-01-02", "02/01/2006"]},
+    {"name": "temperatura_c", "type": "number", "required": true, "min": -10, "max": 60},
+    {"name": "grupo", "type": "string", "required": true, "allowed": ["controle", "tratamento"]}
+  ],
+  "unique_keys": [["amostra_id", "coleta"]]
+}
+```
+
+Brazilian Excel exports are first class: semicolon delimiters and decimal
+commas are detected and parsed correctly. Run `labcheck profile
+--format json` to get a suggested schema from an existing file, then edit
+it down to the rules you mean.
+
+## Checks in v0.1
+
+- Missing, duplicated and unexpected columns
+- Ragged rows and fully duplicated rows
+- Empty required values, including `NA`, `N/A` and `null`
+- Type checks for numbers, integers, dates and booleans
+- Minimum and maximum bounds
+- Allowed value lists and regular expression patterns
+- Unique columns and composite unique keys
+- Possible outliers by the IQR rule, reported as warnings because an
+  outlier can be real, but in lab data it is often a unit mix-up
+- Conformance percentage, so a study can track data quality over time
+
+## Install
+
+Download a binary from the releases page, or build from source:
+
+```sh
+go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
+```
+
+## Roadmap
+
+- XLSX input, because that is what labs actually send
+- YAML schemas
+- Cross-field rules, such as end date after start date
+- Unit mix-up detection across magnitude clusters
+- A GitHub Action so a dataset repository validates itself on every push
+
+## License
+
+MIT
