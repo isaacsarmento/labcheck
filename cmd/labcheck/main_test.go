@@ -1,0 +1,62 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeMainTemp(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunCompareExitCodes(t *testing.T) {
+	oldPath := writeMainTemp(t, "v1.csv", "id,valor\n1,10\n2,20\n")
+	samePath := writeMainTemp(t, "same.csv", "id,valor\n1,10\n2,20\n")
+	newPath := writeMainTemp(t, "v2.csv", "id,valor\n1,12\n2,20\n")
+	schemaPath := writeMainTemp(t, "schema.json",
+		`{"columns":[{"name":"id","type":"string","unique":true},{"name":"valor","type":"number"}]}`)
+	noKeySchemaPath := writeMainTemp(t, "dry.json",
+		`{"columns":[{"name":"id","type":"string"},{"name":"valor","type":"number"}]}`)
+
+	if code := run([]string{"compare", oldPath, samePath, "--schema", schemaPath}); code != 0 {
+		t.Errorf("expected exit 0 for identical files, got %d", code)
+	}
+	if code := run([]string{"compare", oldPath, newPath, "--schema", schemaPath}); code != 1 {
+		t.Errorf("expected exit 1 for changed files, got %d", code)
+	}
+	if code := run([]string{"compare", oldPath, newPath, "--schema", schemaPath, "--format", "json", "--key", "id"}); code != 1 {
+		t.Errorf("expected exit 1 for changed files with flags, got %d", code)
+	}
+	if code := run([]string{"compare", oldPath, newPath, "--schema", noKeySchemaPath}); code != 2 {
+		t.Errorf("expected exit 2 when no key can be inferred, got %d", code)
+	}
+	if code := run([]string{"compare", oldPath, newPath}); code != 2 {
+		t.Errorf("expected exit 2 without schema, got %d", code)
+	}
+}
+
+func TestRunCheckWritesHTMLReport(t *testing.T) {
+	csvPath := writeMainTemp(t, "ok.csv", "id,valor\n1,10\n2,20\n")
+	schemaPath := writeMainTemp(t, "schema.json",
+		`{"columns":[{"name":"id","type":"integer","required":true,"unique":true},{"name":"valor","type":"number","required":true}]}`)
+	outPath := filepath.Join(t.TempDir(), "report.html")
+
+	code := run([]string{"check", csvPath, "--schema", schemaPath, "--format", "html", "--out", outPath})
+	if code != 0 {
+		t.Errorf("expected exit 0 for clean file, got %d", code)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "<!DOCTYPE html>") || !strings.Contains(string(data), "No issues found.") {
+		t.Errorf("unexpected html report:\n%s", data)
+	}
+}

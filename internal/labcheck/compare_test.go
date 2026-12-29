@@ -1,0 +1,250 @@
+package labcheck
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestCompareReportsAddedRemovedAndChangedRows(t *testing.T) {
+	oldPath := writeTemp(t, "v1.csv", "id;valor;grupo\n"+
+		"1;10,0;controle\n"+
+		"2;20,0;controle\n"+
+		"3;30,0;tratamento\n")
+	newPath := writeTemp(t, "v2.csv", "id;valor;grupo\n"+
+		"1;10,0;controle\n"+
+		"2;25,5;controle\n"+
+		"4;40,0;tratamento\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Decimal:   ",",
+		Columns: []Column{
+			{Name: "id", Type: "string", Unique: true},
+			{Name: "valor", Type: "number"},
+			{Name: "grupo", Type: "string"},
+		},
+	}
+
+	cmp, err := CompareFiles(oldPath, newPath, schema, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cmp.Key, []string{"id"}) {
+		t.Errorf("expected inferred key [id], got %v", cmp.Key)
+	}
+	if cmp.OldRows != 3 || cmp.NewRows != 3 || cmp.Unchanged != 1 {
+		t.Errorf("unexpected counts: %+v", cmp)
+	}
+	if len(cmp.Changed) != 1 || len(cmp.Added) != 1 || len(cmp.Removed) != 1 {
+		t.Fatalf("expected 1 changed, 1 added, 1 removed, got %+v", cmp)
+	}
+	changed := cmp.Changed[0]
+	if changed.OldLine != 3 || changed.NewLine != 3 || changed.Key["id"] != "2" {
+		t.Errorf("unexpected changed row: %+v", changed)
+	}
+	wantChange := CellChange{Column: "valor", Old: "20,0", New: "25,5"}
+	if len(changed.Changes) != 1 || changed.Changes[0] != wantChange {
+		t.Errorf("unexpected cell changes: %+v", changed.Changes)
+	}
+	if cmp.Added[0].Line != 4 || cmp.Added[0].Key["id"] != "4" || cmp.Added[0].Values["valor"] != "40,0" {
+		t.Errorf("unexpected added row: %+v", cmp.Added[0])
+	}
+	if cmp.Removed[0].Line != 4 || cmp.Removed[0].Key["id"] != "3" {
+		t.Errorf("unexpected removed row: %+v", cmp.Removed[0])
+	}
+	if !cmp.HasChanges() {
+		t.Error("expected HasChanges to be true")
+	}
+}
+
+func TestCompareInfersCompositeUniqueKey(t *testing.T) {
+	oldPath := writeTemp(t, "v1.csv", "id;coleta;valor\n"+
+		"1;2026-01-01;10\n"+
+		"1;2026-01-02;20\n")
+	newPath := writeTemp(t, "v2.csv", "id;coleta;valor\n"+
+		"1;2026-01-02;20\n"+
+		"1;2026-01-01;10\n")
+	schema := &Schema{
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "coleta", Type: "date"},
+			{Name: "valor", Type: "number"},
+		},
+		UniqueKeys: [][]string{{"id", "coleta"}},
+	}
+
+	cmp, err := CompareFiles(oldPath, newPath, schema, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cmp.Key, []string{"id", "coleta"}) {
+		t.Errorf("expected composite key, got %v", cmp.Key)
+	}
+	if cmp.Unchanged != 2 || cmp.HasChanges() {
+		t.Errorf("expected reordered rows to match with no changes: %+v", cmp)
+	}
+}
+
+func TestCompareKeyHandling(t *testing.T) {
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "valor", Type: "number"},
+		},
+	}
+	oldPath := writeTemp(t, "v1.csv", "id;valor\n1;10\n2;20\n")
+	newPath := writeTemp(t, "v2.csv", "id;valor\n1;10\n2;25\n")
+	goodPath := writeTemp(t, "good.csv", "id;valor\n1;10\n")
+
+	if _, err := CompareFiles(oldPath, newPath, schema, nil, ""); err == nil || !strings.Contains(err.Error(), "cannot infer") {
+		t.Errorf("expected key inference error, got %v", err)
+	}
+	cmp, err := CompareFiles(oldPath, newPath, schema, []string{"id"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmp.Changed) != 1 || cmp.Changed[0].Key["id"] != "2" {
+		t.Errorf("expected explicit key to detect the change, got %+v", cmp)
+	}
+	if _, err := CompareFiles(oldPath, newPath, schema, []string{"ausente"}, ""); err == nil || !strings.Contains(err.Error(), "not in the file") {
+		t.Errorf("expected missing key column error, got %v", err)
+	}
+	if _, err := CompareFiles(oldPath, newPath, schema, []string{"id"}, "Sheet1"); err == nil || !strings.Contains(err.Error(), "XLSX") {
+		t.Errorf("expected sheet error for CSV files, got %v", err)
+	}
+
+	dupPath := writeTemp(t, "dup.csv", "id;valor\n1;10\n1;20\n")
+	if _, err := CompareFiles(dupPath, goodPath, schema, []string{"id"}, ""); err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Errorf("expected duplicate key error, got %v", err)
+	}
+	missingPath := writeTemp(t, "missing.csv", "id;valor\n;10\n")
+	if _, err := CompareFiles(missingPath, goodPath, schema, []string{"id"}, ""); err == nil || !strings.Contains(err.Error(), "missing key value") {
+		t.Errorf("expected missing key value error, got %v", err)
+	}
+}
+
+func TestCompareDetectsColumnChanges(t *testing.T) {
+	oldPath := writeTemp(t, "v1.csv", "id,grupo\n1,controle\n2,tratamento\n")
+	newPath := writeTemp(t, "v2.csv", "id,grupo,peso\n1,controle,12\n2,tratamento,\n")
+	schema := &Schema{Columns: []Column{
+		{Name: "id", Type: "string"},
+		{Name: "grupo", Type: "string"},
+	}}
+
+	cmp, err := CompareFiles(oldPath, newPath, schema, []string{"id"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cmp.AddedColumns, []string{"peso"}) {
+		t.Errorf("expected added column peso, got %v", cmp.AddedColumns)
+	}
+	if len(cmp.RemovedColumns) != 0 {
+		t.Errorf("did not expect removed columns, got %v", cmp.RemovedColumns)
+	}
+	if len(cmp.Changed) != 1 || cmp.Unchanged != 1 {
+		t.Fatalf("expected one changed and one unchanged row, got %+v", cmp)
+	}
+	want := CellChange{Column: "peso", Old: "", New: "12"}
+	if len(cmp.Changed[0].Changes) != 1 || cmp.Changed[0].Changes[0] != want {
+		t.Errorf("unexpected changes: %+v", cmp.Changed[0].Changes)
+	}
+}
+
+func TestCompareXLSXSheets(t *testing.T) {
+	makeBook := func(name string, rows [][]string) string {
+		return writeXLSX(t, name, []xlsxSheet{{"dados", rows}})
+	}
+	oldPath := makeBook("v1.xlsx", [][]string{
+		{"id", "valor"},
+		{"1", "10,0"},
+		{"2", "20,0"},
+	})
+	newPath := makeBook("v2.xlsx", [][]string{
+		{"id", "valor"},
+		{"1", "12,5"},
+		{"2", "20,0"},
+	})
+	schema := &Schema{
+		Decimal: ",",
+		Columns: []Column{
+			{Name: "id", Type: "string", Unique: true},
+			{Name: "valor", Type: "number"},
+		},
+	}
+
+	cmp, err := CompareFiles(oldPath, newPath, schema, nil, "dados")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmp.Changed) != 1 || cmp.Unchanged != 1 {
+		t.Fatalf("expected one changed and one unchanged XLSX row, got %+v", cmp)
+	}
+	if cmp.Changed[0].Changes[0].New != "12,5" {
+		t.Errorf("unexpected XLSX numeric change: %+v", cmp.Changed[0].Changes)
+	}
+}
+
+func TestRenderComparisonFormats(t *testing.T) {
+	cmp := &Comparison{
+		OldFile: "v1.csv",
+		NewFile: "v2.csv",
+		Key:     []string{"id"},
+		Columns: []string{"id", "valor"},
+		OldRows: 2,
+		NewRows: 2,
+		Changed: []ChangedRow{{
+			OldLine: 2,
+			NewLine: 2,
+			Key:     map[string]string{"id": "1"},
+			Changes: []CellChange{{Column: "valor", Old: "10", New: "12"}},
+		}},
+		Added: []RowDiff{{
+			Line:   3,
+			Key:    map[string]string{"id": "2"},
+			Values: map[string]string{"id": "2", "valor": "20"},
+		}},
+		Removed: []RowDiff{},
+	}
+
+	text, err := RenderComparison(cmp, "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"CHANGED line 2 -> line 2 (id=1)",
+		`valor: "10" -> "12"`,
+		"ADDED   line 3 (id=2)",
+		`valor="20"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text report missing %q:\n%s", want, text)
+		}
+	}
+
+	markdown, err := RenderComparison(cmp, "markdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| id=1 | 2 | 2 | valor | 10 | 12 |",
+		"## Added",
+		"| 3 | id=2 | 20 |",
+	} {
+		if !strings.Contains(markdown, want) {
+			t.Errorf("markdown report missing %q:\n%s", want, markdown)
+		}
+	}
+
+	jsonReport, err := RenderComparison(cmp, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(jsonReport, `"new_file": "v2.csv"`) || !strings.Contains(jsonReport, `"column": "valor"`) {
+		t.Errorf("unexpected json report:\n%s", jsonReport)
+	}
+
+	if _, err := RenderComparison(cmp, "pdf"); err == nil || !strings.Contains(err.Error(), "markdown") {
+		t.Errorf("expected unknown format error, got %v", err)
+	}
+}
