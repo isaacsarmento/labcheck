@@ -1,0 +1,148 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/isaacsarmento/labcheck/internal/labcheck"
+)
+
+var version = "dev"
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) == 0 {
+		usage()
+		return 2
+	}
+
+	switch args[0] {
+	case "check":
+		return runCheck(args[1:])
+	case "profile":
+		return runProfile(args[1:])
+	case "version", "--version", "-version":
+		fmt.Println("labcheck", version)
+		return 0
+	case "help", "--help", "-help", "-h":
+		usage()
+		return 0
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", args[0])
+		usage()
+		return 2
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `labcheck audits research spreadsheets before they break your analysis.
+
+Usage:
+  labcheck profile <file.csv>
+  labcheck check <file.csv> --schema <schema.json> [--format text|json|markdown] [--strict] [--out report.md]
+  labcheck version
+
+Exit codes:
+  0  no validation errors
+  1  validation errors found (or warnings with --strict)
+  2  usage, file or schema error
+`)
+}
+
+func runCheck(args []string) int {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	schemaPath := fs.String("schema", "", "path to the JSON schema")
+	format := fs.String("format", "text", "output format: text, json or markdown")
+	strict := fs.Bool("strict", false, "treat warnings as failures")
+	out := fs.String("out", "", "write the report to this file instead of stdout")
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) != 1 || *schemaPath == "" {
+		fmt.Fprintln(os.Stderr, "usage: labcheck check <file.csv> --schema <schema.json>")
+		return 2
+	}
+
+	schema, err := labcheck.LoadSchema(*schemaPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "schema:", err)
+		return 2
+	}
+
+	result, err := labcheck.CheckFile(positional[0], schema)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "check:", err)
+		return 2
+	}
+
+	report, err := labcheck.Render(result, *format)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+
+	if *out != "" {
+		if err := os.WriteFile(*out, []byte(report), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write report:", err)
+			return 2
+		}
+	} else {
+		fmt.Print(report)
+	}
+
+	if result.Errors > 0 || (*strict && result.Warnings > 0) {
+		return 1
+	}
+	return 0
+}
+
+func runProfile(args []string) int {
+	fs := flag.NewFlagSet("profile", flag.ContinueOnError)
+	format := fs.String("format", "text", "output format: text or json")
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: labcheck profile <file.csv>")
+		return 2
+	}
+
+	profile, err := labcheck.ProfileFile(positional[0])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "profile:", err)
+		return 2
+	}
+
+	report, err := labcheck.RenderProfile(profile, *format)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	fmt.Print(report)
+	return 0
+}
+
+// parseInterspersed lets flags come before or after the file name.
+// The standard flag package stops at the first positional argument,
+// so we parse in rounds and collect positionals as they appear.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+	return positional, nil
+}
