@@ -110,7 +110,7 @@ func CompareFiles(oldPath, newPath string, schema *Schema, key []string, sheet s
 		newRowIdx, ok := newIndex[joined]
 		if !ok {
 			cmp.Removed = append(cmp.Removed, RowDiff{
-				Line:   r + 2,
+				Line:   oldTable.lineAt(r),
 				Key:    keyMap(keyColumns, parts),
 				Values: rowValues(oldTable, row),
 			})
@@ -130,8 +130,8 @@ func CompareFiles(oldPath, newPath string, schema *Schema, key []string, sheet s
 			continue
 		}
 		cmp.Changed = append(cmp.Changed, ChangedRow{
-			OldLine: r + 2,
-			NewLine: newRowIdx + 2,
+			OldLine: oldTable.lineAt(r),
+			NewLine: newTable.lineAt(newRowIdx),
 			Key:     keyMap(keyColumns, parts),
 			Changes: changes,
 		})
@@ -144,7 +144,7 @@ func CompareFiles(oldPath, newPath string, schema *Schema, key []string, sheet s
 			continue
 		}
 		cmp.Added = append(cmp.Added, RowDiff{
-			Line:   r + 2,
+			Line:   newTable.lineAt(r),
 			Key:    keyMap(keyColumns, parts),
 			Values: rowValues(newTable, row),
 		})
@@ -199,7 +199,7 @@ func indexCompareRows(t *table, key []string, path string, schema *Schema) (map[
 	lines := make(map[string]int, len(t.rows))
 	index := make(map[string]int, len(t.rows))
 	for r, row := range t.rows {
-		line := r + 2
+		line := t.lineAt(r)
 		parts := make([]string, len(key))
 		for k, name := range key {
 			idx := positions[name]

@@ -54,7 +54,7 @@ type Column struct {
 type Issue struct {
 	Severity string `json:"severity"` // "error" or "warning"
 	Rule     string `json:"rule"`
-	Line     int    `json:"line"` // line in the file, header is line 1
+	Line     int    `json:"line"` // line where the record starts, header is line 1
 	Column   string `json:"column,omitempty"`
 	Value    string `json:"value,omitempty"`
 	Message  string `json:"message"`
@@ -203,12 +203,22 @@ func comparisonKind(columnType string) string {
 }
 
 // table is a parsed input file: the header plus data rows. It is shared by
-// the CSV and XLSX readers. dates records cells read from XLSX date metadata
-// so format rules do not re-parse their canonical ISO representation.
+// the CSV and XLSX readers. lines holds the line reported for each data row:
+// the physical line where a CSV record starts, or the sheet row for XLSX.
+// dates records cells read from XLSX date metadata so format rules do not
+// re-parse their canonical ISO representation.
 type table struct {
 	header []string
 	rows   [][]string
+	lines  []int
 	dates  map[cellPos]cellDate
+}
+
+// lineAt returns the reported line for data row r. For CSV records that is the
+// physical line that opens the record, so a quoted field with embedded
+// newlines belongs to its first line. For XLSX it is the sheet row.
+func (t *table) lineAt(r int) int {
+	return t.lines[r]
 }
 
 func readTable(path, delimiter, decimal, sheet string) (*table, error) {
@@ -244,9 +254,19 @@ func readCSV(path, delimiter string) (*table, error) {
 	reader.FieldsPerRecord = -1 // ragged rows are a finding, not a crash
 	reader.TrimLeadingSpace = true
 
-	records, err := reader.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("cannot parse CSV: %w", err)
+	var records [][]string
+	var lines []int
+	for {
+		record, readErr := reader.Read()
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("cannot parse CSV: %w", readErr)
+		}
+		line, _ := reader.FieldPos(0)
+		records = append(records, record)
+		lines = append(lines, line)
 	}
 	if len(records) == 0 {
 		return nil, fmt.Errorf("file is empty")
@@ -256,7 +276,7 @@ func readCSV(path, delimiter string) (*table, error) {
 	for i, name := range records[0] {
 		header[i] = strings.TrimSpace(name)
 	}
-	return &table{header: header, rows: records[1:]}, nil
+	return &table{header: header, rows: records[1:], lines: lines[1:]}, nil
 }
 
 func firstInvalidUTF8Line(data []byte) int {
@@ -585,7 +605,7 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 	seenRows := make(map[string]int)
 
 	for r, row := range t.rows {
-		line := r + 2 // header is line 1
+		line := t.lineAt(r)
 
 		if len(row) != len(t.header) {
 			add("error", "ragged_row", line, "", "",

@@ -108,7 +108,8 @@ func readXLSX(path, sheet, decimal string) (*table, error) {
 		header[i] = strings.TrimSpace(cell)
 	}
 	rows := make([][]string, 0, len(records)-1)
-	for _, record := range records[1:] {
+	lines := make([]int, 0, len(records)-1)
+	for i, record := range records[1:] {
 		// GetRows trims trailing blank cells; pad them back so missing
 		// required values are still reported at the right column.
 		if len(record) < len(header) {
@@ -117,8 +118,9 @@ func readXLSX(path, sheet, decimal string) (*table, error) {
 			record = padded
 		}
 		rows = append(rows, record)
+		lines = append(lines, i+2)
 	}
-	return &table{header: header, rows: rows, dates: dates}, nil
+	return &table{header: header, rows: rows, lines: lines, dates: dates}, nil
 }
 
 func normalizeXLSXCell(file *excelize.File, sheet, axis, raw, decimal string, date1904 bool, styles *xlsxStyleCache) (string, cellDate, bool) {

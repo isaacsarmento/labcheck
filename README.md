@@ -135,6 +135,12 @@ thousands separators only in valid groups such as `1.234,56`; malformed
 values like `12.5` or `1.23,4` are reported as `invalid_number` instead of
 being silently reinterpreted. An explicit `decimal` of `.` rejects commas.
 
+CSV records may span multiple physical lines when a quoted field contains
+newlines. A record belongs to the physical line where it starts: every issue
+in that record and references such as "already appears on line N" point to
+that opening line, including after a multiline quoted header. In XLSX files,
+lines are sheet row numbers and the header is row 1.
+
 ### XLSX cells
 
 In XLSX files, `delimiter` is ignored. Values come from the stored cell

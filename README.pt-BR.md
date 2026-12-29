@@ -138,6 +138,13 @@ agrupamentos válidos como `1.234,56`; valores malformados como `12.5` ou
 `1.23,4` são reportados como `invalid_number` em vez de serem
 reinterpretados em silêncio. Um `decimal` explícito `.` rejeita vírgulas.
 
+Registros CSV podem ocupar várias linhas físicas quando um campo entre aspas
+contém quebras de linha. Um registro pertence à linha física em que começa:
+todos os problemas desse registro e referências como "already appears on
+line N" apontam para essa linha de abertura, inclusive depois de um
+cabeçalho entre aspas com quebras de linha. Em arquivos XLSX, as linhas são
+os números das linhas da planilha e o cabeçalho é a linha 1.
+
 ### Células XLSX
 
 Em arquivos XLSX, `delimiter` é ignorado. Os valores vêm dos dados
