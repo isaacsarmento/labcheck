@@ -21,6 +21,7 @@ Then enforce the rules your study actually has:
 
 ```sh
 labcheck check dados.csv --schema schema.json
+labcheck check dados.csv --schema schema.yaml
 labcheck check dados.csv --schema schema.json --format markdown --out report.md
 labcheck check dados.csv --schema schema.json --format json
 ```
@@ -54,21 +55,36 @@ Warnings only fail the run with `--strict`.
 
 ## Schema
 
-The schema is a small JSON file that lives next to your data, so the rules
-are versioned with the study instead of living in someone's head.
+The schema is a small JSON or YAML file that lives next to your data, so
+the rules are versioned with the study instead of living in someone's head.
+Both formats accept the same fields: `.yaml` and `.yml` files are parsed as
+YAML, and every other extension is parsed as JSON. The examples
+`examples/schema.json` and `examples/schema.yaml` are equivalent.
 
-```json
-{
-  "delimiter": ";",
-  "decimal": ",",
-  "columns": [
-    {"name": "amostra_id", "type": "string", "required": true, "unique": true, "pattern": "^A-[0-9]+$"},
-    {"name": "coleta", "type": "date", "required": true, "formats": ["2006-01-02", "02/01/2006"]},
-    {"name": "temperatura_c", "type": "number", "required": true, "min": -10, "max": 60},
-    {"name": "grupo", "type": "string", "required": true, "allowed": ["controle", "tratamento"]}
-  ],
-  "unique_keys": [["amostra_id", "coleta"]]
-}
+```yaml
+delimiter: ";"
+decimal: ","
+columns:
+  - name: amostra_id
+    type: string
+    required: true
+    unique: true
+    pattern: "^A-[0-9]+$"
+  - name: coleta
+    type: date
+    required: true
+    formats: ["2006-01-02", "02/01/2006"]
+  - name: temperatura_c
+    type: number
+    required: true
+    min: -10
+    max: 60
+  - name: grupo
+    type: string
+    required: true
+    allowed: [controle, tratamento]
+unique_keys:
+  - [amostra_id, coleta]
 ```
 
 Brazilian Excel exports are first class: semicolon delimiters and decimal
@@ -80,6 +96,7 @@ file, then edit it down to the rules you mean.
 ## Checks
 
 - CSV and XLSX input, with `--sheet` to select a worksheet
+- JSON and YAML schemas
 - Missing, duplicated and unexpected columns
 - Ragged rows and fully duplicated rows
 - Empty required values, including `NA`, `N/A` and `null`
@@ -101,7 +118,6 @@ go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
 
 ## Roadmap
 
-- YAML schemas
 - Cross-field rules, such as end date after start date
 - Unit mix-up detection across magnitude clusters
 - A GitHub Action so a dataset repository validates itself on every push

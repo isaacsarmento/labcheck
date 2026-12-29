@@ -3,6 +3,7 @@ package labcheck
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -229,6 +230,90 @@ func TestSheetRejectedForCSV(t *testing.T) {
 }
 
 func floatPtr(v float64) *float64 { return &v }
+
+func TestLoadSchemaYAMLMatchesJSON(t *testing.T) {
+	jsonPath := writeTemp(t, "schema.json", `{
+		"delimiter": ";",
+		"decimal": ",",
+		"missing_values": ["NA"],
+		"columns": [
+			{"name": "amostra_id", "type": "string", "required": true, "unique": true, "pattern": "^A-[0-9]+$"},
+			{"name": "coleta", "type": "date", "required": true, "formats": ["2006-01-02", "02/01/2006"]},
+			{"name": "temperatura_c", "type": "number", "required": true, "min": -10, "max": 60},
+			{"name": "grupo", "type": "string", "required": true, "allowed": ["controle", "tratamento"]}
+		],
+		"unique_keys": [["amostra_id", "coleta"]]
+	}`)
+	yamlContent := `delimiter: ";"
+decimal: ","
+missing_values:
+  - "NA"
+columns:
+  - name: amostra_id
+    type: string
+    required: true
+    unique: true
+    pattern: "^A-[0-9]+$"
+  - name: coleta
+    type: date
+    required: true
+    formats:
+      - "2006-01-02"
+      - "02/01/2006"
+  - name: temperatura_c
+    type: number
+    required: true
+    min: -10
+    max: 60
+  - name: grupo
+    type: string
+    required: true
+    allowed:
+      - controle
+      - tratamento
+unique_keys:
+  - [amostra_id, coleta]
+`
+	yamlPath := writeTemp(t, "schema.yaml", yamlContent)
+	ymlPath := writeTemp(t, "schema.yml", yamlContent)
+
+	jsonSchema, err := LoadSchema(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlSchema, err := LoadSchema(yamlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(jsonSchema, yamlSchema) {
+		t.Errorf("YAML schema differs from JSON schema:\nJSON: %+v\nYAML: %+v", jsonSchema, yamlSchema)
+	}
+	if _, err := LoadSchema(ymlPath); err != nil {
+		t.Errorf("expected .yml schema to load, got %v", err)
+	}
+
+	csvPath := writeTemp(t, "dados.csv", "amostra_id;coleta;temperatura_c;grupo\n"+
+		"A-001;2026-12-01;24,5;controle\n"+
+		"A-002;01/12/2026;70;outro\n")
+	jsonResult, err := CheckFile(csvPath, jsonSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlResult, err := CheckFile(csvPath, yamlSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(jsonResult, yamlResult) {
+		t.Errorf("JSON and YAML schemas produced different results:\nJSON: %+v\nYAML: %+v", jsonResult, yamlResult)
+	}
+}
+
+func TestLoadSchemaRejectsInvalidYAML(t *testing.T) {
+	path := writeTemp(t, "schema.yaml", "columns: [\n")
+	if _, err := LoadSchema(path); err == nil {
+		t.Error("expected an error for invalid YAML")
+	}
+}
 
 func TestProfileInfersTypes(t *testing.T) {
 	csvPath := writeTemp(t, "dados.csv", "id;temperatura;grupo\n1;24,5;controle\n2;25,0;tratamento\n")

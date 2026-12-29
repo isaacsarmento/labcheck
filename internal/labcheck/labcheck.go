@@ -7,33 +7,36 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Schema describes what a valid spreadsheet looks like.
-// It is plain JSON in v0.1 so the tool needs zero dependencies.
+// It can be written in JSON (v0.1) or YAML (v0.2) with the same fields.
 type Schema struct {
-	Delimiter     string     `json:"delimiter,omitempty"` // ",", ";", "\t" or "" for auto-detect
-	Decimal       string     `json:"decimal,omitempty"`   // "." (default) or "," for Brazilian files
-	MissingValues []string   `json:"missing_values,omitempty"`
-	Columns       []Column   `json:"columns"`
-	UniqueKeys    [][]string `json:"unique_keys,omitempty"` // composite keys, e.g. [["sample_id", "replicate"]]
+	Delimiter     string     `json:"delimiter,omitempty" yaml:"delimiter,omitempty"` // ",", ";", "\t" or "" for auto-detect
+	Decimal       string     `json:"decimal,omitempty" yaml:"decimal,omitempty"`     // "." (default) or "," for Brazilian files
+	MissingValues []string   `json:"missing_values,omitempty" yaml:"missing_values,omitempty"`
+	Columns       []Column   `json:"columns" yaml:"columns"`
+	UniqueKeys    [][]string `json:"unique_keys,omitempty" yaml:"unique_keys,omitempty"` // composite keys, e.g. [["sample_id", "replicate"]]
 }
 
 type Column struct {
-	Name     string   `json:"name"`
-	Type     string   `json:"type"` // string, number, integer, date or boolean
-	Required bool     `json:"required,omitempty"`
-	Unique   bool     `json:"unique,omitempty"`
-	Min      *float64 `json:"min,omitempty"`
-	Max      *float64 `json:"max,omitempty"`
-	Allowed  []string `json:"allowed,omitempty"`
-	Pattern  string   `json:"pattern,omitempty"` // regular expression the value must match
-	Formats  []string `json:"formats,omitempty"` // Go date layouts, e.g. "2006-01-02", "02/01/2006"
+	Name     string   `json:"name" yaml:"name"`
+	Type     string   `json:"type" yaml:"type"` // string, number, integer, date or boolean
+	Required bool     `json:"required,omitempty" yaml:"required,omitempty"`
+	Unique   bool     `json:"unique,omitempty" yaml:"unique,omitempty"`
+	Min      *float64 `json:"min,omitempty" yaml:"min,omitempty"`
+	Max      *float64 `json:"max,omitempty" yaml:"max,omitempty"`
+	Allowed  []string `json:"allowed,omitempty" yaml:"allowed,omitempty"`
+	Pattern  string   `json:"pattern,omitempty" yaml:"pattern,omitempty"` // regular expression the value must match
+	Formats  []string `json:"formats,omitempty" yaml:"formats,omitempty"` // Go date layouts, e.g. "2006-01-02", "02/01/2006"
 }
 
 type Issue struct {
@@ -61,25 +64,40 @@ func LoadSchema(path string) (*Schema, error) {
 		return nil, err
 	}
 	var schema Schema
-	if err := json.Unmarshal(data, &schema); err != nil {
-		return nil, fmt.Errorf("invalid JSON: %w", err)
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".yaml", ".yml":
+		if err := yaml.Unmarshal(data, &schema); err != nil {
+			return nil, fmt.Errorf("invalid YAML: %w", err)
+		}
+	default:
+		if err := json.Unmarshal(data, &schema); err != nil {
+			return nil, fmt.Errorf("invalid JSON: %w", err)
+		}
 	}
+	if err := validateSchema(&schema); err != nil {
+		return nil, err
+	}
+	return &schema, nil
+}
+
+func validateSchema(schema *Schema) error {
 	if len(schema.Columns) == 0 {
-		return nil, fmt.Errorf("schema has no columns")
+		return fmt.Errorf("schema has no columns")
 	}
 	for _, col := range schema.Columns {
 		switch col.Type {
 		case "string", "number", "integer", "date", "boolean", "":
 		default:
-			return nil, fmt.Errorf("column %q has unknown type %q", col.Name, col.Type)
+			return fmt.Errorf("column %q has unknown type %q", col.Name, col.Type)
 		}
 		if col.Pattern != "" {
 			if _, err := regexp.Compile(col.Pattern); err != nil {
-				return nil, fmt.Errorf("column %q has invalid pattern: %w", col.Name, err)
+				return fmt.Errorf("column %q has invalid pattern: %w", col.Name, err)
 			}
 		}
 	}
-	return &schema, nil
+	return nil
 }
 
 // table is a parsed CSV file: header plus data rows.
