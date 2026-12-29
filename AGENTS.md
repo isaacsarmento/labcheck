@@ -23,7 +23,9 @@ The example data has planted errors, so `check` on it must exit with code 1. Tha
 - `cmd/labcheck/main.go`: commands, flags and exit codes. Keep it thin.
 - `internal/labcheck/labcheck.go`: schema, CSV reading and checks.
 - `internal/labcheck/profile.go`: type inference and column statistics.
-- `internal/labcheck/report.go`: text, JSON and Markdown reports.
+- `internal/labcheck/report.go`: text, JSON, Markdown and HTML reports.
+- `internal/labcheck/compare.go`: dataset version comparison.
+- `internal/labcheck/xlsx.go`: XLSX input with excelize.
 - `examples/`: messy sample data and its schema. Keep them in sync.
 
 ## Hard rules
@@ -69,6 +71,6 @@ The example data has planted errors, so `check` on it must exit with code 1. Tha
 
 ## Style and roadmap
 
-Idiomatic Go: small functions, explicit error returns, no panics on user input. Comments explain why, not what. Keep the CLI surface small: `profile`, `check` and `version`. New subcommands need a clear user story first.
-Roadmap order: v0.1 CSV, JSON schema, three report formats, tests and releases. v0.2 XLSX input, YAML schema, cross-field rules and unit mix-up detection. v0.3 official GitHub Action, dataset version comparison and HTML report. Do not jump ahead without being asked. A small tool that ships beats a broad tool that does not.
+Idiomatic Go: small functions, explicit error returns, no panics on user input. Comments explain why, not what. Keep the CLI surface small: `profile`, `check`, `compare` and `version`. New subcommands need a clear user story first.
+The current release covers CSV and XLSX input, JSON and YAML schemas, text, JSON, Markdown and HTML reports, cross-field rules, unit mix-up detection, dataset version comparison and the official GitHub Action. Do not add features without being asked. A small tool that ships beats a broad tool that does not.
 Before publishing, replace `your-username` in `go.mod`, `cmd/labcheck/main.go` and the README with the real GitHub username, and confirm the final project name, since other small projects already use the name labcheck.

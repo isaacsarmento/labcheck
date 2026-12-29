@@ -18,7 +18,7 @@ import (
 )
 
 // Schema describes what a valid spreadsheet looks like.
-// It can be written in JSON (v0.1) or YAML (v0.2) with the same fields.
+// It can be written in JSON or YAML with the same fields.
 type Schema struct {
 	Delimiter       string           `json:"delimiter,omitempty" yaml:"delimiter,omitempty"` // ",", ";", "\t" or "" for auto-detect
 	Decimal         string           `json:"decimal,omitempty" yaml:"decimal,omitempty"`     // "." (default) or "," for Brazilian files

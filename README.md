@@ -195,7 +195,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: isaacsarmento/labcheck@v0.3.0
+      - uses: isaacsarmento/labcheck@v0.1.0
         with:
           file: data/estudo.csv
           schema: data/schema.yaml
