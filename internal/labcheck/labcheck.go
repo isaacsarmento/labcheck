@@ -583,7 +583,7 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 				fmt.Sprintf("row has %d fields, header has %d", len(row), len(t.header)))
 		}
 
-		rowKey := strings.Join(row, "\x1f")
+		rowKey := compositeKey(row)
 		if first, dup := seenRows[rowKey]; dup {
 			add("warning", "duplicate_row", line, "", "",
 				fmt.Sprintf("row is identical to line %d", first))
@@ -681,7 +681,7 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 			if !complete {
 				continue
 			}
-			key := strings.Join(parts, "\x1f")
+			key := compositeKey(parts)
 			if first, dup := seenComposite[k][key]; dup {
 				add("error", "duplicate_key", line, strings.Join(keyColumns, "+"), strings.Join(parts, " + "),
 					fmt.Sprintf("key already appears on line %d", first))
@@ -906,4 +906,16 @@ func contains(list []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// compositeKey encodes key parts injectively with length prefixes so values
+// containing separators, newlines or empty parts cannot collide.
+func compositeKey(parts []string) string {
+	var b strings.Builder
+	for _, part := range parts {
+		b.WriteString(strconv.Itoa(len(part)))
+		b.WriteByte(':')
+		b.WriteString(part)
+	}
+	return b.String()
 }

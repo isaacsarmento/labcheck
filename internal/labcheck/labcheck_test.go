@@ -1240,3 +1240,127 @@ func TestCheckDuplicateUniqueKey(t *testing.T) {
 		t.Errorf("unexpected issue: %+v", issue)
 	}
 }
+
+func TestCompositeKeyIsCollisionFree(t *testing.T) {
+	tuples := [][]string{
+		{"x\x1fy", "z"},
+		{"x", "y\x1fz"},
+		{"a\nb\x1fc", "d"},
+		{"a\nb", "c\x1fd"},
+		{"", ""},
+		{"", "", ""},
+		{"a", "bc"},
+		{"ab", "c"},
+		{"", "a"},
+		{"a", ""},
+		{"a:b", "c"},
+		{"a", "b:c"},
+		{"3:foo", "bar"},
+		{"3:foobar"},
+		{"foo"},
+	}
+	seen := make(map[string][]string, len(tuples))
+	for _, parts := range tuples {
+		key := compositeKey(parts)
+		if previous, ok := seen[key]; ok && !reflect.DeepEqual(previous, parts) {
+			t.Errorf("compositeKey collision: %q and %q both encode to %q", previous, parts, key)
+		}
+		seen[key] = parts
+	}
+}
+
+func TestCheckCompositeKeyWithSeparatorsDoesNotCollide(t *testing.T) {
+	csvPath := writeTemp(t, "chave_separador.csv", "id;nome;valor\n"+
+		"\"x\x1fy\";z;1\n"+
+		"x;\"y\x1fz\";2\n"+
+		"\"a\nb\x1fc\";d;3\n"+
+		"\"a\nb\";\"c\x1fd\";4\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "nome", Type: "string"},
+			{Name: "valor", Type: "number"},
+		},
+		UniqueKeys: [][]string{{"id", "nome"}},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Issues) != 0 {
+		t.Fatalf("expected no issues for distinct keys, got %+v", result.Issues)
+	}
+}
+
+func TestCheckCompositeKeyReportsRealDuplicateWithSeparators(t *testing.T) {
+	csvPath := writeTemp(t, "chave_duplicada.csv", "id;nome;valor\n"+
+		"\"x\x1fy\";z;1\n"+
+		"\"x\x1fy\";z;2\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "nome", Type: "string"},
+			{Name: "valor", Type: "number"},
+		},
+		UniqueKeys: [][]string{{"id", "nome"}},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 1 || len(result.Issues) != 1 {
+		t.Fatalf("expected one duplicate_key error, got %+v", result.Issues)
+	}
+	issue := result.Issues[0]
+	if issue.Rule != "duplicate_key" || issue.Line != 3 || issue.Column != "id+nome" || issue.Value != "x\x1fy + z" {
+		t.Errorf("unexpected issue: %+v", issue)
+	}
+}
+
+func TestCheckDuplicateRowWithSeparatorsDoesNotCollide(t *testing.T) {
+	csvPath := writeTemp(t, "linhas.csv", "a;b;c\n"+
+		"\"x\x1fy\";z;\n"+
+		"x;\"y\x1fz\";\n"+
+		"\"a\nb\x1fc\";d;\n"+
+		"\"a\nb\";\"c\x1fd\";\n")
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "a", Type: "string"},
+		{Name: "b", Type: "string"},
+		{Name: "c", Type: "string"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Issues) != 0 {
+		t.Fatalf("expected distinct rows to produce no issues, got %+v", result.Issues)
+	}
+}
+
+func TestCheckDuplicateRowReportsRealDuplicateWithSeparators(t *testing.T) {
+	csvPath := writeTemp(t, "linhas_duplicadas.csv", "a;b;c\n"+
+		"\"x\x1fy\";z;\n"+
+		"\"x\x1fy\";z;\n")
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "a", Type: "string"},
+		{Name: "b", Type: "string"},
+		{Name: "c", Type: "string"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Warnings != 1 || len(result.Issues) != 1 {
+		t.Fatalf("expected one duplicate_row warning, got %+v", result.Issues)
+	}
+	issue := result.Issues[0]
+	if issue.Rule != "duplicate_row" || issue.Line != 3 || !strings.Contains(issue.Message, "line 2") {
+		t.Errorf("unexpected issue: %+v", issue)
+	}
+}

@@ -1,6 +1,7 @@
 package labcheck
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -82,6 +83,89 @@ func TestCompareInfersCompositeUniqueKey(t *testing.T) {
 	}
 	if cmp.Unchanged != 2 || cmp.HasChanges() {
 		t.Errorf("expected reordered rows to match with no changes: %+v", cmp)
+	}
+}
+
+func TestCompareCompositeKeyWithSeparatorsDoesNotCollide(t *testing.T) {
+	oldPath := writeTemp(t, "v1.csv", "id;nome;valor\n"+
+		"\"x\x1fy\";z;1\n"+
+		"\"a\nb\x1fc\";d;3\n")
+	newPath := writeTemp(t, "v2.csv", "id;nome;valor\n"+
+		"x;\"y\x1fz\";2\n"+
+		"\"a\nb\";\"c\x1fd\";4\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "nome", Type: "string"},
+			{Name: "valor", Type: "number"},
+		},
+	}
+
+	cmp, err := CompareFiles(oldPath, newPath, schema, []string{"id", "nome"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmp.Unchanged != 0 || len(cmp.Changed) != 0 || len(cmp.Removed) != 2 || len(cmp.Added) != 2 {
+		t.Fatalf("expected two removed and two added rows with no matches, got %+v", cmp)
+	}
+	if cmp.Removed[0].Key["id"] != "x\x1fy" || cmp.Removed[0].Key["nome"] != "z" {
+		t.Errorf("unexpected removed key: %+v", cmp.Removed[0].Key)
+	}
+	if cmp.Removed[1].Key["id"] != "a\nb\x1fc" || cmp.Removed[1].Key["nome"] != "d" {
+		t.Errorf("unexpected removed key: %+v", cmp.Removed[1].Key)
+	}
+	if cmp.Added[0].Key["id"] != "x" || cmp.Added[0].Key["nome"] != "y\x1fz" {
+		t.Errorf("unexpected added key: %+v", cmp.Added[0].Key)
+	}
+	if cmp.Added[1].Key["id"] != "a\nb" || cmp.Added[1].Key["nome"] != "c\x1fd" {
+		t.Errorf("unexpected added key: %+v", cmp.Added[1].Key)
+	}
+
+	encoded := compositeKey([]string{"x\x1fy", "z"})
+	text, err := RenderComparison(cmp, "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "id=x\x1fy, nome=z") || !strings.Contains(text, "id=x, nome=y\x1fz") {
+		t.Errorf("text report should show original key values:\n%s", text)
+	}
+	if strings.Contains(text, encoded) {
+		t.Errorf("text report leaked internal key encoding %q:\n%s", encoded, text)
+	}
+
+	markdown, err := RenderComparison(cmp, "markdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(markdown, "id=x\x1fy, nome=z") || !strings.Contains(markdown, "id=x, nome=y\x1fz") {
+		t.Errorf("markdown report should show original key values:\n%s", markdown)
+	}
+	if strings.Contains(markdown, encoded) {
+		t.Errorf("markdown report leaked internal key encoding %q:\n%s", encoded, markdown)
+	}
+
+	jsonReport, err := RenderComparison(cmp, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Comparison
+	if err := json.Unmarshal([]byte(jsonReport), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Removed) != 2 || decoded.Removed[0].Key["id"] != "x\x1fy" || decoded.Added[0].Key["nome"] != "y\x1fz" {
+		t.Errorf("json report should show original key values: %+v", decoded)
+	}
+	if strings.Contains(jsonReport, `3:x\u001fy`) || strings.Contains(jsonReport, `5:a\nb\u001fc`) {
+		t.Errorf("json report leaked internal key encoding:\n%s", jsonReport)
+	}
+
+	dupPath := writeTemp(t, "dup.csv", "id;nome;valor\n"+
+		"\"x\x1fy\";z;1\n"+
+		"\"x\x1fy\";z;2\n")
+	if _, err := CompareFiles(dupPath, newPath, schema, []string{"id", "nome"}, ""); err == nil ||
+		!strings.Contains(err.Error(), "id=x\x1fy, nome=z") || !strings.Contains(err.Error(), "more than once") {
+		t.Errorf("expected duplicate key error with original values, got %v", err)
 	}
 }
 

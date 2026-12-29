@@ -106,7 +106,7 @@ func CompareFiles(oldPath, newPath string, schema *Schema, key []string, sheet s
 
 	for r, row := range oldTable.rows {
 		parts := rowKeyParts(oldTable, row, keyColumns)
-		joined := strings.Join(parts, "\x1f")
+		joined := compositeKey(parts)
 		newRowIdx, ok := newIndex[joined]
 		if !ok {
 			cmp.Removed = append(cmp.Removed, RowDiff{
@@ -139,7 +139,7 @@ func CompareFiles(oldPath, newPath string, schema *Schema, key []string, sheet s
 
 	for r, row := range newTable.rows {
 		parts := rowKeyParts(newTable, row, keyColumns)
-		joined := strings.Join(parts, "\x1f")
+		joined := compositeKey(parts)
 		if _, ok := oldIndex[joined]; ok {
 			continue
 		}
@@ -208,7 +208,7 @@ func indexCompareRows(t *table, key []string, path string, schema *Schema) (map[
 			}
 			parts[k] = strings.TrimSpace(row[idx])
 		}
-		joined := strings.Join(parts, "\x1f")
+		joined := compositeKey(parts)
 		if first, dup := lines[joined]; dup {
 			return nil, fmt.Errorf("%s: key %s appears more than once (lines %d and %d)",
 				path, formatKeyParts(key, parts), first, line)
