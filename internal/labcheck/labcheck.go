@@ -1,0 +1,450 @@
+package labcheck
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Schema describes what a valid spreadsheet looks like.
+// It is plain JSON in v0.1 so the tool needs zero dependencies.
+type Schema struct {
+	Delimiter     string     `json:"delimiter,omitempty"` // ",", ";", "\t" or "" for auto-detect
+	Decimal       string     `json:"decimal,omitempty"`   // "." (default) or "," for Brazilian files
+	MissingValues []string   `json:"missing_values,omitempty"`
+	Columns       []Column   `json:"columns"`
+	UniqueKeys    [][]string `json:"unique_keys,omitempty"` // composite keys, e.g. [["sample_id", "replicate"]]
+}
+
+type Column struct {
+	Name     string   `json:"name"`
+	Type     string   `json:"type"` // string, number, integer, date or boolean
+	Required bool     `json:"required,omitempty"`
+	Unique   bool     `json:"unique,omitempty"`
+	Min      *float64 `json:"min,omitempty"`
+	Max      *float64 `json:"max,omitempty"`
+	Allowed  []string `json:"allowed,omitempty"`
+	Pattern  string   `json:"pattern,omitempty"` // regular expression the value must match
+	Formats  []string `json:"formats,omitempty"` // Go date layouts, e.g. "2006-01-02", "02/01/2006"
+}
+
+type Issue struct {
+	Severity string `json:"severity"` // "error" or "warning"
+	Rule     string `json:"rule"`
+	Line     int    `json:"line"` // line in the file, header is line 1
+	Column   string `json:"column,omitempty"`
+	Value    string `json:"value,omitempty"`
+	Message  string `json:"message"`
+}
+
+type Result struct {
+	File        string  `json:"file"`
+	Rows        int     `json:"rows"`
+	Columns     int     `json:"columns"`
+	Errors      int     `json:"errors"`
+	Warnings    int     `json:"warnings"`
+	Conformance float64 `json:"conformance_percent"` // rows without errors, in percent
+	Issues      []Issue `json:"issues"`
+}
+
+func LoadSchema(path string) (*Schema, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var schema Schema
+	if err := json.Unmarshal(data, &schema); err != nil {
+		return nil, fmt.Errorf("invalid JSON: %w", err)
+	}
+	if len(schema.Columns) == 0 {
+		return nil, fmt.Errorf("schema has no columns")
+	}
+	for _, col := range schema.Columns {
+		switch col.Type {
+		case "string", "number", "integer", "date", "boolean", "":
+		default:
+			return nil, fmt.Errorf("column %q has unknown type %q", col.Name, col.Type)
+		}
+		if col.Pattern != "" {
+			if _, err := regexp.Compile(col.Pattern); err != nil {
+				return nil, fmt.Errorf("column %q has invalid pattern: %w", col.Name, err)
+			}
+		}
+	}
+	return &schema, nil
+}
+
+// table is a parsed CSV file: header plus data rows.
+type table struct {
+	header []string
+	rows   [][]string
+}
+
+func readCSV(path, delimiter string) (*table, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return nil, err
+	}
+	text := strings.TrimPrefix(string(raw), "\ufeff") // Excel BOM
+
+	delim := sniffDelimiter(text, delimiter)
+
+	reader := csv.NewReader(strings.NewReader(text))
+	reader.Comma = delim
+	reader.FieldsPerRecord = -1 // ragged rows are a finding, not a crash
+	reader.TrimLeadingSpace = true
+
+	records, err := reader.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse CSV: %w", err)
+	}
+	if len(records) == 0 {
+		return nil, fmt.Errorf("file is empty")
+	}
+
+	header := make([]string, len(records[0]))
+	for i, name := range records[0] {
+		header[i] = strings.TrimSpace(name)
+	}
+	return &table{header: header, rows: records[1:]}, nil
+}
+
+func sniffDelimiter(text, configured string) rune {
+	switch configured {
+	case ",":
+		return ','
+	case ";":
+		return ';'
+	case "\t", "tab":
+		return '\t'
+	}
+	// Auto-detect from the first line. Brazilian Excel exports use ";".
+	firstLine := text
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		firstLine = text[:i]
+	}
+	best, bestCount := ',', -1
+	for _, candidate := range []rune{',', ';', '\t'} {
+		if count := strings.Count(firstLine, string(candidate)); count > bestCount {
+			best, bestCount = candidate, count
+		}
+	}
+	return best
+}
+
+func (s *Schema) isMissing(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", "na", "n/a", "null", "nil", "-":
+		return true
+	}
+	for _, extra := range s.MissingValues {
+		if v == strings.ToLower(strings.TrimSpace(extra)) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseNumber accepts "1234.56" and, when the schema says decimal comma
+// (or the value clearly uses one), the Brazilian "1.234,56".
+func (s *Schema) parseNumber(value string) (float64, error) {
+	v := strings.ReplaceAll(strings.TrimSpace(value), " ", "")
+	if s.Decimal == "," || (strings.Contains(v, ",") && !strings.Contains(v, ".")) {
+		v = strings.ReplaceAll(v, ".", "")
+		v = strings.ReplaceAll(v, ",", ".")
+	}
+	return strconv.ParseFloat(v, 64)
+}
+
+func parseDate(value string, formats []string) error {
+	if len(formats) == 0 {
+		formats = []string{"2006-01-02", "02/01/2006", "2006-01-02 15:04:05", time.RFC3339}
+	}
+	for _, layout := range formats {
+		if _, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("no layout matches")
+}
+
+func parseBool(value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "false", "sim", "não", "nao", "1", "0", "yes", "no":
+		return nil
+	}
+	return fmt.Errorf("not a boolean")
+}
+
+// CheckFile validates one CSV file against the schema.
+func CheckFile(path string, schema *Schema) (*Result, error) {
+	t, err := readCSV(path, schema.Delimiter)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &Result{File: path, Rows: len(t.rows), Columns: len(t.header)}
+	add := func(severity, rule string, line int, column, value, message string) {
+		result.Issues = append(result.Issues, Issue{
+			Severity: severity, Rule: rule, Line: line,
+			Column: column, Value: value, Message: message,
+		})
+	}
+
+	// Header checks: duplicates, missing and unexpected columns.
+	index := make(map[string]int, len(t.header))
+	for i, name := range t.header {
+		if _, seen := index[name]; seen {
+			add("error", "duplicate_header", 1, name, "", "column appears more than once in the header")
+		}
+		index[name] = i
+	}
+	inSchema := make(map[string]bool, len(schema.Columns))
+	for _, col := range schema.Columns {
+		inSchema[col.Name] = true
+		if _, ok := index[col.Name]; !ok {
+			add("error", "missing_column", 1, col.Name, "", "column declared in the schema is not in the file")
+		}
+	}
+	for _, name := range t.header {
+		if !inSchema[name] {
+			add("warning", "unexpected_column", 1, name, "", "column is not declared in the schema")
+		}
+	}
+
+	// Per-column state for unique and outlier checks.
+	seenUnique := make(map[string]map[string]int) // column -> value -> first line
+	numeric := make(map[string][]point)           // column -> values for IQR outliers
+	for _, col := range schema.Columns {
+		if col.Unique {
+			seenUnique[col.Name] = make(map[string]int)
+		}
+	}
+	seenComposite := make([]map[string]int, len(schema.UniqueKeys))
+	for i := range seenComposite {
+		seenComposite[i] = make(map[string]int)
+	}
+	seenRows := make(map[string]int)
+
+	for r, row := range t.rows {
+		line := r + 2 // header is line 1
+
+		if len(row) != len(t.header) {
+			add("error", "ragged_row", line, "", "",
+				fmt.Sprintf("row has %d fields, header has %d", len(row), len(t.header)))
+		}
+
+		rowKey := strings.Join(row, "\x1f")
+		if first, dup := seenRows[rowKey]; dup {
+			add("warning", "duplicate_row", line, "", "",
+				fmt.Sprintf("row is identical to line %d", first))
+		} else {
+			seenRows[rowKey] = line
+		}
+
+		cell := func(name string) (string, bool) {
+			i, ok := index[name]
+			if !ok || i >= len(row) {
+				return "", false
+			}
+			return row[i], true
+		}
+
+		for _, col := range schema.Columns {
+			raw, ok := cell(col.Name)
+			if !ok {
+				continue
+			}
+			value := strings.TrimSpace(raw)
+			if raw != value && value != "" {
+				add("warning", "surrounding_spaces", line, col.Name, raw,
+					"value has leading or trailing spaces")
+			}
+			if schema.isMissing(value) {
+				if col.Required {
+					add("error", "missing_required", line, col.Name, raw,
+						"required value is empty")
+				}
+				continue
+			}
+
+			switch col.Type {
+			case "number", "integer":
+				n, err := schema.parseNumber(value)
+				if err != nil {
+					add("error", "invalid_number", line, col.Name, raw, "value is not a number")
+					break
+				}
+				if col.Type == "integer" && n != math.Trunc(n) {
+					add("error", "invalid_integer", line, col.Name, raw, "value is not an integer")
+				}
+				if col.Min != nil && n < *col.Min {
+					add("error", "below_min", line, col.Name, raw,
+						fmt.Sprintf("value %g is below the minimum %g", n, *col.Min))
+				}
+				if col.Max != nil && n > *col.Max {
+					add("error", "above_max", line, col.Name, raw,
+						fmt.Sprintf("value %g is above the maximum %g", n, *col.Max))
+				}
+				numeric[col.Name] = append(numeric[col.Name], point{line: line, value: n, raw: raw})
+			case "date":
+				if err := parseDate(value, col.Formats); err != nil {
+					add("error", "invalid_date", line, col.Name, raw,
+						"value does not match the expected date format")
+				}
+			case "boolean":
+				if err := parseBool(value); err != nil {
+					add("error", "invalid_boolean", line, col.Name, raw, "value is not a boolean")
+				}
+			}
+
+			if len(col.Allowed) > 0 && !contains(col.Allowed, value) {
+				add("error", "value_not_allowed", line, col.Name, raw,
+					"value is not in the allowed list: "+strings.Join(col.Allowed, ", "))
+			}
+			if col.Pattern != "" {
+				if matched, _ := regexp.MatchString(col.Pattern, value); !matched {
+					add("error", "pattern_mismatch", line, col.Name, raw,
+						"value does not match pattern "+col.Pattern)
+				}
+			}
+			if col.Unique {
+				if first, dup := seenUnique[col.Name][value]; dup {
+					add("error", "duplicate_value", line, col.Name, raw,
+						fmt.Sprintf("value already appears on line %d", first))
+				} else {
+					seenUnique[col.Name][value] = line
+				}
+			}
+		}
+
+		for k, keyColumns := range schema.UniqueKeys {
+			parts := make([]string, 0, len(keyColumns))
+			complete := true
+			for _, name := range keyColumns {
+				v, ok := cell(name)
+				if !ok || schema.isMissing(v) {
+					complete = false
+					break
+				}
+				parts = append(parts, strings.TrimSpace(v))
+			}
+			if !complete {
+				continue
+			}
+			key := strings.Join(parts, "\x1f")
+			if first, dup := seenComposite[k][key]; dup {
+				add("error", "duplicate_key", line, strings.Join(keyColumns, "+"), strings.Join(parts, " + "),
+					fmt.Sprintf("key already appears on line %d", first))
+			} else {
+				seenComposite[k][key] = line
+			}
+		}
+	}
+
+	// Outliers by the IQR rule. A warning, never an error: an outlier can
+	// be a real measurement, but in lab data it is often a unit mix-up.
+	for column, points := range numeric {
+		for _, p := range iqrOutliers(points) {
+			add("warning", "possible_outlier", p.line, column, p.raw,
+				"value is far from the rest of the column, check for a unit mix-up")
+		}
+	}
+
+	sort.Slice(result.Issues, func(i, j int) bool {
+		a, b := result.Issues[i], result.Issues[j]
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		if a.Column != b.Column {
+			return a.Column < b.Column
+		}
+		return a.Rule < b.Rule
+	})
+
+	rowsWithError := make(map[int]bool)
+	for _, issue := range result.Issues {
+		if issue.Severity == "error" {
+			result.Errors++
+			if issue.Line > 1 {
+				rowsWithError[issue.Line] = true
+			}
+		} else {
+			result.Warnings++
+		}
+	}
+	if result.Rows > 0 {
+		result.Conformance = 100 * float64(result.Rows-len(rowsWithError)) / float64(result.Rows)
+	} else {
+		result.Conformance = 100
+	}
+	if result.Issues == nil {
+		result.Issues = []Issue{}
+	}
+	return result, nil
+}
+
+type point struct {
+	line  int
+	value float64
+	raw   string
+}
+
+func iqrOutliers(points []point) []point {
+	if len(points) < 8 {
+		return nil
+	}
+	values := make([]float64, len(points))
+	for i, p := range points {
+		values[i] = p.value
+	}
+	sort.Float64s(values)
+	q1 := quantile(values, 0.25)
+	q3 := quantile(values, 0.75)
+	iqr := q3 - q1
+	if iqr == 0 {
+		return nil
+	}
+	low, high := q1-1.5*iqr, q3+1.5*iqr
+	var out []point
+	for _, p := range points {
+		if p.value < low || p.value > high {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func quantile(sorted []float64, q float64) float64 {
+	pos := q * float64(len(sorted)-1)
+	lo := int(math.Floor(pos))
+	hi := int(math.Ceil(pos))
+	if lo == hi {
+		return sorted[lo]
+	}
+	return sorted[lo] + (sorted[hi]-sorted[lo])*(pos-float64(lo))
+}
+
+func contains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
