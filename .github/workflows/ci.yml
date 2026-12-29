@@ -12,6 +12,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+      - run: test -z "$(gofmt -l cmd internal)"
       - run: go vet ./...
       - run: go test ./...
 
@@ -22,8 +23,8 @@ jobs:
       - name: Check clean worksheet
         uses: ./
         with:
-          file: examples/dados.xlsx
-          sheet: limpo
+          file: examples/data.xlsx
+          sheet: clean
           schema: examples/schema.yaml
           format: markdown
       - name: Check broken sample
@@ -31,7 +32,7 @@ jobs:
         continue-on-error: true
         uses: ./
         with:
-          file: examples/dados.csv
+          file: examples/data.csv
           schema: examples/schema.json
       - name: Fail when the broken sample was not rejected
         if: steps.broken.outcome != 'failure'
