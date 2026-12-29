@@ -118,9 +118,10 @@ labcheck check examples/estudo.xlsx --schema examples/estudo.yaml --sheet coleta
 
 Brazilian Excel exports are first class: semicolon delimiters and decimal
 commas are detected and parsed correctly. In XLSX files, `delimiter` is
-ignored and `decimal` applies to the cell values read from the sheet. Run
-`labcheck profile --format json` to get a suggested schema from an existing
-file, then edit it down to the rules you mean.
+ignored; numeric cells are read by their stored value and formatted with
+the schema's `decimal` setting, while dates and text cells use their
+displayed values. Run `labcheck profile --format json` to get a suggested
+schema from an existing file, then edit it down to the rules you mean.
 
 ## Checks
 

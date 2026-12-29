@@ -4,8 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -213,6 +215,83 @@ func TestCheckXLSXPadsTrailingBlanks(t *testing.T) {
 	}
 	if rulesOf(result)["ragged_row"] {
 		t.Errorf("did not expect ragged_row for padded XLSX row, got %+v", result.Issues)
+	}
+}
+
+func TestCheckXLSXNumericCellsUseSchemaDecimal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "numeros.xlsx")
+	file := excelize.NewFile()
+	defer file.Close()
+	if err := file.SetSheetName("Sheet1", "dados"); err != nil {
+		t.Fatal(err)
+	}
+	dateFmt := "yyyy-mm-dd"
+	dateStyle, err := file.NewStyle(&excelize.Style{CustomNumFmt: &dateFmt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	numFmt := "#,##0.00"
+	numStyle, err := file.NewStyle(&excelize.Style{CustomNumFmt: &numFmt})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	header := []string{"amostra_id", "coleta", "peso_g", "grupo"}
+	for c, value := range header {
+		cell, _ := excelize.CoordinatesToCellName(c+1, 1)
+		if err := file.SetCellValue("dados", cell, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []struct {
+		id     string
+		date   time.Time
+		peso   float64
+		grupo  string
+		styled bool
+	}{
+		{"A-001", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 24.5, "controle", false},
+		{"A-002", time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), 1234.5, "tratamento", true},
+		{"A-003", time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), 25.0, "controle", false},
+	}
+	for i, row := range rows {
+		r := i + 2
+		file.SetCellValue("dados", "A"+strconv.Itoa(r), row.id)
+		file.SetCellValue("dados", "B"+strconv.Itoa(r), row.date)
+		file.SetCellStyle("dados", "B"+strconv.Itoa(r), "B"+strconv.Itoa(r), dateStyle)
+		file.SetCellValue("dados", "C"+strconv.Itoa(r), row.peso)
+		if row.styled {
+			file.SetCellStyle("dados", "C"+strconv.Itoa(r), "C"+strconv.Itoa(r), numStyle)
+		}
+		file.SetCellValue("dados", "D"+strconv.Itoa(r), row.grupo)
+	}
+	if err := file.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+
+	schema := &Schema{
+		Decimal: ",",
+		Columns: []Column{
+			{Name: "amostra_id", Type: "string", Required: true, Unique: true, Pattern: "^A-[0-9]+$"},
+			{Name: "coleta", Type: "date", Required: true, Formats: []string{"2006-01-02"}},
+			{Name: "peso_g", Type: "number", Required: true, Min: floatPtr(20), Max: floatPtr(2000)},
+			{Name: "grupo", Type: "string", Required: true, Allowed: []string{"controle", "tratamento"}},
+		},
+	}
+	result, err := CheckFileSheet(path, schema, "dados")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 0 || result.Warnings != 0 {
+		t.Errorf("expected clean numeric XLSX result, got %+v", result.Issues)
+	}
+
+	profile, err := ProfileFileSheet(path, "dados")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Columns[2].Type != "number" || profile.Columns[2].Min == nil || *profile.Columns[2].Min != 24.5 {
+		t.Errorf("unexpected numeric profile: %+v", profile.Columns[2])
 	}
 }
 

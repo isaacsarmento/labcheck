@@ -32,7 +32,7 @@ func ProfileFile(path string) (*Profile, error) {
 }
 
 func ProfileFileSheet(path, sheet string) (*Profile, error) {
-	t, err := readTable(path, "", sheet)
+	t, err := readTable(path, "", "", sheet)
 	if err != nil {
 		return nil, err
 	}

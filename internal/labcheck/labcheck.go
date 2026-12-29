@@ -151,9 +151,9 @@ type table struct {
 	rows   [][]string
 }
 
-func readTable(path, delimiter, sheet string) (*table, error) {
+func readTable(path, delimiter, decimal, sheet string) (*table, error) {
 	if isXLSXPath(path) {
-		return readXLSX(path, sheet)
+		return readXLSX(path, sheet, decimal)
 	}
 	if sheet != "" {
 		return nil, fmt.Errorf("sheet selection is only supported for XLSX files")
@@ -334,7 +334,7 @@ func CheckFile(path string, schema *Schema) (*Result, error) {
 
 // CheckFileSheet validates a file and selects an XLSX sheet when given.
 func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) {
-	t, err := readTable(path, schema.Delimiter, sheet)
+	t, err := readTable(path, schema.Delimiter, schema.Decimal, sheet)
 	if err != nil {
 		return nil, err
 	}
