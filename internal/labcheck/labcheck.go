@@ -118,6 +118,12 @@ func validateSchema(schema *Schema) error {
 		default:
 			return fmt.Errorf("column %q has unknown type %q", col.Name, col.Type)
 		}
+		if col.Min != nil && (math.IsNaN(*col.Min) || math.IsInf(*col.Min, 0)) {
+			return fmt.Errorf("column %q has a non-finite min value", col.Name)
+		}
+		if col.Max != nil && (math.IsNaN(*col.Max) || math.IsInf(*col.Max, 0)) {
+			return fmt.Errorf("column %q has a non-finite max value", col.Name)
+		}
 		if col.Min != nil && col.Max != nil && *col.Min > *col.Max {
 			return fmt.Errorf("column %q has min %g greater than max %g", col.Name, *col.Min, *col.Max)
 		}
@@ -292,7 +298,7 @@ func (s *Schema) parseNumber(value string) (float64, error) {
 		return 0, fmt.Errorf("invalid number %q", value)
 	}
 	n, err := strconv.ParseFloat(normalized, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0, fmt.Errorf("invalid number %q", value)
 	}
 	return n, nil

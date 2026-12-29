@@ -66,7 +66,8 @@ de alguém. Os dois formatos aceitam os mesmos campos: arquivos `.yaml` e `.yml`
 são lidos como YAML, e qualquer outra extensão é lida como JSON. Os exemplos
 `examples/schema.json` e `examples/schema.yaml` são equivalentes. Uma coluna
 de data aceita qualquer layout listado em `formats`; um valor que não casa com
-nenhum é reportado como `invalid_date`.
+nenhum é reportado como `invalid_date`. Limites `min` e `max` numéricos
+precisam ser finitos.
 
 ```yaml
 delimiter: ";"
@@ -177,6 +178,9 @@ adivinhar qual linha é qual.
 - Linhas com quantidade irregular de campos e linhas totalmente duplicadas
 - Valores obrigatórios vazios, incluindo `NA`, `N/A` e `null`
 - Verificação de tipos para números, inteiros, datas e booleanos
+- Valores não finitos (`NaN`, `Inf`, `Infinity`, em qualquer caixa) são
+  rejeitados como `invalid_number` e ficam fora de estatísticas, outliers e
+  detecção de troca de unidade
 - Limites mínimo e máximo
 - Listas de valores permitidos e padrões com expressão regular
 - Colunas únicas e chaves únicas compostas

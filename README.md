@@ -64,7 +64,8 @@ Both formats accept the same fields: `.yaml` and `.yml` files are parsed as
 YAML, and every other extension is parsed as JSON. The examples
 `examples/schema.json` and `examples/schema.yaml` are equivalent. A date
 column accepts any layout listed in `formats`; a value that matches none is
-reported as `invalid_date`.
+reported as `invalid_date`. Numeric `min` and `max` bounds must be finite
+values.
 
 ```yaml
 delimiter: ";"
@@ -173,6 +174,8 @@ row is which.
 - Ragged rows and fully duplicated rows
 - Empty required values, including `NA`, `N/A` and `null`
 - Type checks for numbers, integers, dates and booleans
+- Non-finite values (`NaN`, `Inf`, `Infinity`, in any case) are rejected as
+  `invalid_number` and kept out of statistics, outliers and unit mix-up detection
 - Minimum and maximum bounds
 - Allowed value lists and regular expression patterns
 - Unique columns and composite unique keys

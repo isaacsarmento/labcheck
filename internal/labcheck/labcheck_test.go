@@ -789,6 +789,168 @@ func TestCheckReportsInvalidThousandsGrouping(t *testing.T) {
 	}
 }
 
+func TestParseNumberRejectsNonFinite(t *testing.T) {
+	values := []string{
+		"NaN", "nan", "NAN",
+		"Inf", "inf", "+Inf", "-Inf", "+inf", "-INF",
+		"Infinity", "infinity", "INFINITY", "+Infinity", "-Infinity",
+	}
+	for _, decimal := range []string{"", ",", "."} {
+		for _, value := range values {
+			schema := &Schema{Decimal: decimal}
+			if got, err := schema.parseNumber(value); err == nil {
+				t.Errorf("parseNumber(%q, decimal %q) = %v, want error", value, decimal, got)
+			}
+		}
+	}
+}
+
+func TestCheckRejectsNonFiniteAsInvalidNumber(t *testing.T) {
+	csvPath := writeTemp(t, "nonfinite.csv", "id,valor\n"+
+		"1,10\n"+
+		"2,NaN\n"+
+		"3,Inf\n"+
+		"4,50\n"+
+		"5,-Inf\n"+
+		"6,Infinity\n")
+	schema := &Schema{
+		Delimiter: ",",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "valor", Type: "number", Min: floatPtr(-100), Max: floatPtr(100)},
+		},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 4 || result.Warnings != 0 {
+		t.Fatalf("expected 4 errors and no warnings, got %+v", result.Issues)
+	}
+	want := []Issue{
+		{Severity: "error", Rule: "invalid_number", Line: 3, Column: "valor", Value: "NaN"},
+		{Severity: "error", Rule: "invalid_number", Line: 4, Column: "valor", Value: "Inf"},
+		{Severity: "error", Rule: "invalid_number", Line: 6, Column: "valor", Value: "-Inf"},
+		{Severity: "error", Rule: "invalid_number", Line: 7, Column: "valor", Value: "Infinity"},
+	}
+	for i, wantIssue := range want {
+		got := result.Issues[i]
+		if got.Severity != wantIssue.Severity || got.Rule != wantIssue.Rule ||
+			got.Line != wantIssue.Line || got.Column != wantIssue.Column || got.Value != wantIssue.Value {
+			t.Errorf("issue %d = %+v, want %+v", i, got, wantIssue)
+		}
+	}
+}
+
+func TestCheckNonFiniteValuesStayOutOfStatistics(t *testing.T) {
+	csvPath := writeTemp(t, "stats.csv", "id;valor\n"+
+		"1;10\n"+
+		"2;10\n"+
+		"3;11\n"+
+		"4;12\n"+
+		"5;NaN\n"+
+		"6;Inf\n"+
+		"7;13\n"+
+		"8;14\n"+
+		"9;10.5\n"+
+		"10;11.5\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "integer"},
+			{Name: "valor", Type: "number"},
+		},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 2 || result.Warnings != 0 {
+		t.Fatalf("expected 2 invalid_number errors and no statistical warnings, got %+v", result.Issues)
+	}
+	for _, issue := range result.Issues {
+		if issue.Rule != "invalid_number" || issue.Severity != "error" {
+			t.Errorf("unexpected non-finite issue: %+v", issue)
+		}
+		if issue.Line != 6 && issue.Line != 7 {
+			t.Errorf("unexpected issue line for non-finite values: %+v", issue)
+		}
+	}
+}
+
+func TestProfileDoesNotTreatNonFiniteValuesAsNumbers(t *testing.T) {
+	csvPath := writeTemp(t, "nan.csv", "id;valor\n1;10\n2;20\n3;NaN\n4;Inf\n")
+	profile, err := ProfileFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := profile.Columns[1]
+	if col.Type != "string" {
+		t.Errorf("column with NaN/Inf should not be inferred as number, got %s", col.Type)
+	}
+	if col.Min != nil || col.Max != nil || col.Mean != nil {
+		t.Errorf("non-finite values produced statistics: %+v", col)
+	}
+}
+
+func TestLoadSchemaRejectsNonFiniteBounds(t *testing.T) {
+	cases := []struct {
+		name  string
+		file  string
+		field string
+		body  string
+	}{
+		{"yaml min nan", "min.yaml", "min", "columns:\n  - name: valor\n    type: number\n    min: .nan\n"},
+		{"yaml max inf", "max.yaml", "max", "columns:\n  - name: valor\n    type: number\n    max: .inf\n"},
+		{"yaml min neg inf", "neginf.yaml", "min", "columns:\n  - name: valor\n    type: number\n    min: -.inf\n"},
+	}
+	for _, tc := range cases {
+		path := writeTemp(t, tc.file, tc.body)
+		_, err := LoadSchema(path)
+		if err == nil {
+			t.Errorf("%s: expected a schema error", tc.name)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("%s: expected error to mention %q, got %v", tc.name, tc.field, err)
+		}
+	}
+}
+
+func TestMissingMarkersStillMissingAfterNonFiniteRejection(t *testing.T) {
+	csvPath := writeTemp(t, "missing.csv", "id;valor\n"+
+		"1;NA\n"+
+		"2;N/A\n"+
+		"3;null\n"+
+		"4;NaN\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "valor", Type: "number", Required: true},
+		},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 4 || result.Warnings != 0 {
+		t.Fatalf("expected 3 missing_required and 1 invalid_number, got %+v", result.Issues)
+	}
+	for _, issue := range result.Issues[:3] {
+		if issue.Rule != "missing_required" || issue.Line < 2 || issue.Line > 4 {
+			t.Errorf("expected missing_required on lines 2-4, got %+v", issue)
+		}
+	}
+	last := result.Issues[3]
+	if last.Rule != "invalid_number" || last.Line != 5 || last.Value != "NaN" {
+		t.Errorf("expected invalid_number for NaN on line 5, got %+v", last)
+	}
+}
+
 func TestCheckHeaderAndRowRules(t *testing.T) {
 	csvPath := writeTemp(t, "estrutura.csv", "id;id;extra\n"+
 		"1;2;ok\n"+
