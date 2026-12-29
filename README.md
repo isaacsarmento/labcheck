@@ -108,7 +108,8 @@ cross_field_rules:
 ```
 
 `examples/estudo.csv`, `examples/estudo.xlsx` (sheet `coletas`) and
-`examples/estudo.yaml` show both checks:
+`examples/estudo.yaml` show both cross-field checks and the unit mix-up
+warning:
 
 ```sh
 labcheck check examples/estudo.csv --schema examples/estudo.yaml
@@ -135,7 +136,14 @@ file, then edit it down to the rules you mean.
 - Unique columns and composite unique keys
 - Possible outliers by the IQR rule, reported as warnings because an
   outlier can be real, but in lab data it is often a unit mix-up
+- Possible unit mix-ups by magnitude clustering (`possible_unit_mixup`),
+  reported as warnings and never as errors
 - Conformance percentage, so a study can track data quality over time
+
+The `possible_unit_mixup` rule groups numeric values by magnitude and
+warns when a minority group sits at least 100x away from the dominant
+cluster, for example milligrams mixed into a gram column. It is always a
+warning; use `--strict` if warnings should fail a CI run.
 
 ## Install
 
@@ -147,7 +155,6 @@ go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
 
 ## Roadmap
 
-- Unit mix-up detection across magnitude clusters
 - A GitHub Action so a dataset repository validates itself on every push
 
 ## License

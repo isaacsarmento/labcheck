@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -418,6 +419,113 @@ func TestCompareValuesOperators(t *testing.T) {
 		if got := compareValues(tc.op, tc.cmp); got != tc.want {
 			t.Errorf("compareValues(%q, %d) = %v, want %v", tc.op, tc.cmp, got, tc.want)
 		}
+	}
+}
+
+func TestUnitMixupWarnsOnHigherCluster(t *testing.T) {
+	csvPath := writeTemp(t, "peso.csv", "id;peso_g\n"+
+		"1;12,5\n"+
+		"2;13,0\n"+
+		"3;12,8\n"+
+		"4;12500\n"+
+		"5;13,2\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Decimal:   ",",
+		Columns: []Column{
+			{Name: "id", Type: "integer"},
+			{Name: "peso_g", Type: "number", Min: floatPtr(0)},
+		},
+	}
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 0 || result.Warnings != 1 {
+		t.Fatalf("expected 0 errors and 1 warning, got %+v", result.Issues)
+	}
+	issue := result.Issues[0]
+	if issue.Severity != "warning" || issue.Rule != "possible_unit_mixup" ||
+		issue.Line != 5 || issue.Column != "peso_g" || issue.Value != "12500" {
+		t.Errorf("unexpected issue: %+v", issue)
+	}
+	if !strings.Contains(issue.Message, "larger") {
+		t.Errorf("expected larger direction in message, got %q", issue.Message)
+	}
+}
+
+func TestUnitMixupWarnsOnLowerCluster(t *testing.T) {
+	csvPath := writeTemp(t, "peso.csv", "id;peso_g\n"+
+		"1;12500\n"+
+		"2;13000\n"+
+		"3;12800\n"+
+		"4;13\n"+
+		"5;13,2\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Decimal:   ",",
+		Columns: []Column{
+			{Name: "id", Type: "integer"},
+			{Name: "peso_g", Type: "number", Min: floatPtr(0)},
+		},
+	}
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 0 || result.Warnings != 2 {
+		t.Fatalf("expected 0 errors and 2 warnings, got %+v", result.Issues)
+	}
+	for _, issue := range result.Issues {
+		if issue.Rule != "possible_unit_mixup" || issue.Severity != "warning" {
+			t.Errorf("unexpected issue: %+v", issue)
+		}
+		if !strings.Contains(issue.Message, "smaller") {
+			t.Errorf("expected smaller direction in message, got %q", issue.Message)
+		}
+	}
+}
+
+func TestUnitMixupDetectsHundredFoldGap(t *testing.T) {
+	csvPath := writeTemp(t, "peso.csv", "id;peso_g\n1;10\n2;10\n3;1000\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "integer"},
+			{Name: "peso_g", Type: "number"},
+		},
+	}
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 0 || result.Warnings != 1 {
+		t.Fatalf("expected 0 errors and 1 warning, got %+v", result.Issues)
+	}
+	issue := result.Issues[0]
+	if issue.Rule != "possible_unit_mixup" || issue.Line != 4 || issue.Value != "1000" {
+		t.Errorf("unexpected issue: %+v", issue)
+	}
+	if !strings.Contains(issue.Message, "100x larger") {
+		t.Errorf("expected 100x larger in message, got %q", issue.Message)
+	}
+}
+
+func TestUnitMixupSkipsBalancedClusters(t *testing.T) {
+	csvPath := writeTemp(t, "peso.csv", "id;peso_g\n1;10\n2;20\n3;30\n4;10000\n5;20000\n6;30000\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "integer"},
+			{Name: "peso_g", Type: "number"},
+		},
+	}
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 0 || result.Warnings != 0 {
+		t.Errorf("expected no warnings for balanced clusters, got %+v", result.Issues)
 	}
 }
 

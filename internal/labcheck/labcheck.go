@@ -532,6 +532,19 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 		}
 	}
 
+	// Unit mix-ups by magnitude clustering. Also a warning, never an error.
+	for column, points := range numeric {
+		for _, mix := range unitMixups(points) {
+			direction := "smaller"
+			if mix.larger {
+				direction = "larger"
+			}
+			add("warning", "possible_unit_mixup", mix.line, column, mix.raw,
+				fmt.Sprintf("value is about %sx %s in magnitude than the main group, check for a unit mix-up",
+					formatRatio(mix.factor), direction))
+		}
+	}
+
 	sort.Slice(result.Issues, func(i, j int) bool {
 		a, b := result.Issues[i], result.Issues[j]
 		if a.Line != b.Line {
@@ -594,6 +607,95 @@ func iqrOutliers(points []point) []point {
 		}
 	}
 	return out
+}
+
+type magnitudeWarning struct {
+	point
+	factor float64
+	larger bool
+}
+
+func unitMixups(points []point) []magnitudeWarning {
+	type magnitudePoint struct {
+		point
+		magnitude float64
+	}
+	items := make([]magnitudePoint, 0, len(points))
+	for _, p := range points {
+		abs := math.Abs(p.value)
+		if abs == 0 {
+			continue
+		}
+		items = append(items, magnitudePoint{point: p, magnitude: math.Log10(abs)})
+	}
+	if len(items) < 3 {
+		return nil
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].magnitude != items[j].magnitude {
+			return items[i].magnitude < items[j].magnitude
+		}
+		return items[i].line < items[j].line
+	})
+
+	var clusters [][]magnitudePoint
+	start := 0
+	for i := 1; i < len(items); i++ {
+		if items[i].magnitude-items[i-1].magnitude >= 2.0-1e-9 {
+			clusters = append(clusters, items[start:i])
+			start = i
+		}
+	}
+	clusters = append(clusters, items[start:])
+	if len(clusters) < 2 {
+		return nil
+	}
+
+	mainIdx, mainCount, tied := 0, 0, false
+	for i, cluster := range clusters {
+		switch {
+		case len(cluster) > mainCount:
+			mainIdx, mainCount, tied = i, len(cluster), false
+		case len(cluster) == mainCount:
+			tied = true
+		}
+	}
+	if tied {
+		return nil
+	}
+
+	mainValues := make([]float64, 0, mainCount)
+	for _, item := range clusters[mainIdx] {
+		mainValues = append(mainValues, math.Abs(item.value))
+	}
+	sort.Float64s(mainValues)
+	median := quantile(mainValues, 0.5)
+	if median == 0 {
+		return nil
+	}
+
+	var warnings []magnitudeWarning
+	for i, cluster := range clusters {
+		if i == mainIdx {
+			continue
+		}
+		for _, item := range cluster {
+			ratio := math.Abs(item.value) / median
+			larger := ratio > 1
+			if !larger {
+				ratio = 1 / ratio
+			}
+			warnings = append(warnings, magnitudeWarning{point: item.point, factor: ratio, larger: larger})
+		}
+	}
+	return warnings
+}
+
+func formatRatio(f float64) string {
+	if f >= 10 {
+		return fmt.Sprintf("%.0f", f)
+	}
+	return fmt.Sprintf("%.1f", f)
 }
 
 func quantile(sorted []float64, q float64) float64 {
