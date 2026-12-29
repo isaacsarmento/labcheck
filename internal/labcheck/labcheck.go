@@ -247,12 +247,7 @@ func readCSV(path, delimiter string) (*table, error) {
 	}
 	text := strings.TrimPrefix(string(raw), "\ufeff") // Excel BOM
 
-	delim := sniffDelimiter(text, delimiter)
-
-	reader := csv.NewReader(strings.NewReader(text))
-	reader.Comma = delim
-	reader.FieldsPerRecord = -1 // ragged rows are a finding, not a crash
-	reader.TrimLeadingSpace = true
+	reader := newCSVReader(text, sniffDelimiter(text, delimiter))
 
 	var records [][]string
 	var lines []int
@@ -303,6 +298,14 @@ func firstInvalidUTF8Line(data []byte) int {
 	return 0
 }
 
+func newCSVReader(text string, delimiter rune) *csv.Reader {
+	reader := csv.NewReader(strings.NewReader(text))
+	reader.Comma = delimiter
+	reader.FieldsPerRecord = -1 // ragged rows are a finding, not a crash
+	reader.TrimLeadingSpace = true
+	return reader
+}
+
 func sniffDelimiter(text, configured string) rune {
 	switch configured {
 	case ",":
@@ -312,15 +315,29 @@ func sniffDelimiter(text, configured string) rune {
 	case "\t", "tab":
 		return '\t'
 	}
-	// Auto-detect from the first line. Brazilian Excel exports use ";".
-	firstLine := text
-	if i := strings.IndexByte(text, '\n'); i >= 0 {
-		firstLine = text[:i]
-	}
-	best, bestCount := ',', -1
+	// Parse logical records so quoted delimiters and newlines stay inside fields.
+	// A candidate that never splits the header cannot win on consistency alone.
+	best, bestMatches, bestWidth := ',', 0, 1
 	for _, candidate := range []rune{',', ';', '\t'} {
-		if count := strings.Count(firstLine, string(candidate)); count > bestCount {
-			best, bestCount = candidate, count
+		reader := newCSVReader(text, candidate)
+		reader.ReuseRecord = true
+		header, err := reader.Read()
+		if err != nil || len(header) < 2 {
+			continue
+		}
+		width := len(header)
+		matches := 0
+		for i := 0; i < 10; i++ {
+			row, err := reader.Read()
+			if err != nil {
+				break
+			}
+			if len(row) == width {
+				matches++
+			}
+		}
+		if matches > bestMatches || (matches == bestMatches && width > bestWidth) {
+			best, bestMatches, bestWidth = candidate, matches, width
 		}
 	}
 	return best

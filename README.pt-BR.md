@@ -130,6 +130,14 @@ Arquivos CSV precisam estar em UTF-8. Um arquivo em outra codificação não é
 convertido: o `labcheck` para com código de saída 2, aponta a primeira linha
 inválida e sugere salvar como "CSV UTF-8". Arquivos UTF-8 com BOM são aceitos.
 
+Se você omitir `delimiter`, o labcheck testa vírgula, ponto e vírgula e
+tabulação, nessa ordem. Ele ignora separadores entre aspas e considera
+apenas os que dividem o cabeçalho. Nos dez primeiros registros de dados,
+prefere o separador que produz mais registros com o mesmo número de colunas
+do cabeçalho. Em caso de empate, vale o cabeçalho com mais colunas e depois
+a ordem acima. Para uma única coluna, o padrão é a vírgula. Defina
+`delimiter` para pular a detecção.
+
 Exportações brasileiras do Excel são suportadas nativamente: delimitadores
 ponto e vírgula e vírgulas decimais são detectados e lidos corretamente.
 Quando `decimal` é `,` (ou detectado automaticamente em valores com vírgula

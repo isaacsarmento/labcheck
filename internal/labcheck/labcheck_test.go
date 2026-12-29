@@ -1121,6 +1121,50 @@ func TestCSVAcceptsUTF8BOM(t *testing.T) {
 	}
 }
 
+func TestCheckQuotedHeaderAutoDelimiter(t *testing.T) {
+	path := writeTemp(t, "nomes.csv", "\"nome, completo\";idade\nAna;30\n")
+	schema := &Schema{Columns: []Column{
+		{Name: "nome, completo", Type: "string"},
+		{Name: "idade", Type: "integer"},
+	}}
+	result, err := CheckFile(path, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Rows != 1 || result.Columns != 2 || len(result.Issues) != 0 {
+		t.Fatalf("expected one row with two columns and no issues, got %+v", result)
+	}
+}
+
+func TestSniffDelimiter(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, configured string
+		want                   rune
+	}{
+		{"quoted commas", "\"a,b,c\";d\n\"x,y,z\";1\n", "", ';'},
+		{"escaped quotes", "id,\"a\"\";b;c\"\n1,\"x;y;z\"\n", "", ','},
+		{"quoted tabs", "\"a\tb\tc\";d\n1;\"x\ty\tz\"\n", "", ';'},
+		{"tab and multiline header", "\"a,b\r\nc;d\"\tid\r\n\"x,y;z\"\t1\r\n", "", '\t'},
+		{"ambiguous header", "city,state;id\nRecife,PE;1\nNatal;2\n", "", ';'},
+		{"quoted data", "a,b;id\n\"x,y\";1\n\"z,w\";2\n", "", ';'},
+		{"single column", "\"a;b;c\"\n\"x;y;z\"\n", "", ','},
+		{"tie", "a,b;c\nx,y;z\n", "", ','},
+		{"tie after ten records", "a,b;c\n" + strings.Repeat("x,y;z\n", 10) + "last;row\n", "", ','},
+		{"header only", "a;b;c,d\n", "", ';'},
+		{"ragged row", "a;b;c\n1;2\n", "", ';'},
+		{"explicit comma", "a;b\nx;y\n", ",", ','},
+		{"explicit semicolon", "a,b\nx,y\n", ";", ';'},
+		{"explicit tab", "a,b\nx,y\n", "tab", '\t'},
+		{"literal tab", "a,b\nx,y\n", "\t", '\t'},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sniffDelimiter(tc.text, tc.configured); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckHeaderAndRowRules(t *testing.T) {
 	csvPath := writeTemp(t, "estrutura.csv", "id;id;extra\n"+
 		"1;2;ok\n"+
