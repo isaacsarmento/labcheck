@@ -1,0 +1,7 @@
+amostra_id;data_inicio;data_fim;peso_inicial_g;peso_final_g;grupo
+E-001;2026-03-01;2026-03-05;12,5;13,1;controle
+E-002;2026-03-08;2026-03-06;14,0;14,4;tratamento
+E-003;2026-03-10;2026-03-12;11,8;11,5;controle
+E-004;2026-03-15;2026-03-18;13,2;13,6;tratamento
+E-005;2026-03-20;2026-03-22;12,9;13,0;controle
+E-006;2026-03-25;2026-03-27;13,5;13,9;tratamento

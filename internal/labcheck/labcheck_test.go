@@ -315,6 +315,135 @@ func TestLoadSchemaRejectsInvalidYAML(t *testing.T) {
 	}
 }
 
+func TestCrossFieldRules(t *testing.T) {
+	csvPath := writeTemp(t, "estudo.csv", "id;inicio;fim;inicial;final\n"+
+		"1;2026-01-10;2026-01-12;10;12\n"+
+		"2;2026-01-20;2026-01-18;10;11\n"+
+		"3;2026-01-22;2026-01-25;14;13\n"+
+		"4;2026-01-25;;10;12\n"+
+		"5;2026-01-25;2026-01-26;NA;12\n")
+	yamlPath := writeTemp(t, "rules.yaml", `delimiter: ";"
+columns:
+  - name: id
+    type: integer
+  - name: inicio
+    type: date
+    formats: ["2006-01-02"]
+  - name: fim
+    type: date
+    formats: ["2006-01-02"]
+  - name: inicial
+    type: number
+  - name: final
+    type: number
+cross_field_rules:
+  - name: fim_apos_inicio
+    left: fim
+    operator: ">="
+    right: inicio
+  - name: final_nao_diminui
+    left: final
+    operator: ">="
+    right: inicial
+`)
+	jsonPath := writeTemp(t, "rules.json", `{
+		"delimiter": ";",
+		"columns": [
+			{"name": "id", "type": "integer"},
+			{"name": "inicio", "type": "date", "formats": ["2006-01-02"]},
+			{"name": "fim", "type": "date", "formats": ["2006-01-02"]},
+			{"name": "inicial", "type": "number"},
+			{"name": "final", "type": "number"}
+		],
+		"cross_field_rules": [
+			{"name": "fim_apos_inicio", "left": "fim", "operator": ">=", "right": "inicio"},
+			{"name": "final_nao_diminui", "left": "final", "operator": ">=", "right": "inicial"}
+		]
+	}`)
+
+	for _, schemaPath := range []string{yamlPath, jsonPath} {
+		schema, err := LoadSchema(schemaPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := CheckFile(csvPath, schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Errors != 2 || result.Warnings != 0 {
+			t.Fatalf("%s: expected 2 errors and no warnings, got %+v", schemaPath, result.Issues)
+		}
+		if result.Issues[0].Rule != "cross_field_violation" ||
+			result.Issues[0].Line != 3 ||
+			result.Issues[0].Column != "fim" ||
+			result.Issues[0].Value != "2026-01-18" {
+			t.Errorf("%s: unexpected first issue: %+v", schemaPath, result.Issues[0])
+		}
+		if result.Issues[1].Rule != "cross_field_violation" ||
+			result.Issues[1].Line != 4 ||
+			result.Issues[1].Column != "final" ||
+			result.Issues[1].Value != "13" {
+			t.Errorf("%s: unexpected second issue: %+v", schemaPath, result.Issues[1])
+		}
+	}
+
+	cleanPath := writeTemp(t, "limpo.csv", "id;inicio;fim;inicial;final\n1;2026-01-10;2026-01-10;10;10\n")
+	schema, err := LoadSchema(yamlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean, err := CheckFile(cleanPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean.Errors != 0 || clean.Warnings != 0 {
+		t.Errorf("expected clean cross-field result, got %+v", clean.Issues)
+	}
+}
+
+func TestCompareValuesOperators(t *testing.T) {
+	tests := []struct {
+		op   string
+		cmp  int
+		want bool
+	}{
+		{">", 1, true}, {">", 0, false},
+		{">=", 0, true}, {">=", -1, false},
+		{"<", -1, true}, {"<", 0, false},
+		{"<=", 0, true}, {"<=", 1, false},
+		{"==", 0, true}, {"==", 1, false},
+		{"!=", 1, true}, {"!=", 0, false},
+	}
+	for _, tc := range tests {
+		if got := compareValues(tc.op, tc.cmp); got != tc.want {
+			t.Errorf("compareValues(%q, %d) = %v, want %v", tc.op, tc.cmp, got, tc.want)
+		}
+	}
+}
+
+func TestLoadSchemaRejectsBadCrossFieldRule(t *testing.T) {
+	base := func(rules string) string {
+		return `{"columns":[` +
+			`{"name":"inicio","type":"date"},` +
+			`{"name":"fim","type":"date"},` +
+			`{"name":"peso","type":"number"},` +
+			`{"name":"grupo","type":"string"}],` +
+			`"cross_field_rules":` + rules + `}`
+	}
+	cases := map[string]string{
+		"unknown column":   `[{"left":"fim","operator":">=","right":"ausente"}]`,
+		"unknown operator": `[{"left":"fim","operator":"~","right":"inicio"}]`,
+		"mismatched types": `[{"left":"fim","operator":">=","right":"peso"}]`,
+		"string column":    `[{"left":"grupo","operator":"==","right":"grupo"}]`,
+	}
+	for name, rules := range cases {
+		path := writeTemp(t, "bad.json", base(rules))
+		if _, err := LoadSchema(path); err == nil {
+			t.Errorf("%s: expected a schema error", name)
+		}
+	}
+}
+
 func TestProfileInfersTypes(t *testing.T) {
 	csvPath := writeTemp(t, "dados.csv", "id;temperatura;grupo\n1;24,5;controle\n2;25,0;tratamento\n")
 

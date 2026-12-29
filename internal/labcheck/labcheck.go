@@ -20,11 +20,19 @@ import (
 // Schema describes what a valid spreadsheet looks like.
 // It can be written in JSON (v0.1) or YAML (v0.2) with the same fields.
 type Schema struct {
-	Delimiter     string     `json:"delimiter,omitempty" yaml:"delimiter,omitempty"` // ",", ";", "\t" or "" for auto-detect
-	Decimal       string     `json:"decimal,omitempty" yaml:"decimal,omitempty"`     // "." (default) or "," for Brazilian files
-	MissingValues []string   `json:"missing_values,omitempty" yaml:"missing_values,omitempty"`
-	Columns       []Column   `json:"columns" yaml:"columns"`
-	UniqueKeys    [][]string `json:"unique_keys,omitempty" yaml:"unique_keys,omitempty"` // composite keys, e.g. [["sample_id", "replicate"]]
+	Delimiter       string           `json:"delimiter,omitempty" yaml:"delimiter,omitempty"` // ",", ";", "\t" or "" for auto-detect
+	Decimal         string           `json:"decimal,omitempty" yaml:"decimal,omitempty"`     // "." (default) or "," for Brazilian files
+	MissingValues   []string         `json:"missing_values,omitempty" yaml:"missing_values,omitempty"`
+	Columns         []Column         `json:"columns" yaml:"columns"`
+	UniqueKeys      [][]string       `json:"unique_keys,omitempty" yaml:"unique_keys,omitempty"` // composite keys, e.g. [["sample_id", "replicate"]]
+	CrossFieldRules []CrossFieldRule `json:"cross_field_rules,omitempty" yaml:"cross_field_rules,omitempty"`
+}
+
+type CrossFieldRule struct {
+	Name     string `json:"name,omitempty" yaml:"name,omitempty"`
+	Left     string `json:"left" yaml:"left"`
+	Operator string `json:"operator" yaml:"operator"`
+	Right    string `json:"right" yaml:"right"`
 }
 
 type Column struct {
@@ -85,6 +93,7 @@ func validateSchema(schema *Schema) error {
 	if len(schema.Columns) == 0 {
 		return fmt.Errorf("schema has no columns")
 	}
+	columnTypes := make(map[string]string, len(schema.Columns))
 	for _, col := range schema.Columns {
 		switch col.Type {
 		case "string", "number", "integer", "date", "boolean", "":
@@ -96,8 +105,44 @@ func validateSchema(schema *Schema) error {
 				return fmt.Errorf("column %q has invalid pattern: %w", col.Name, err)
 			}
 		}
+		columnTypes[col.Name] = col.Type
+	}
+	for i, rule := range schema.CrossFieldRules {
+		if rule.Left == "" || rule.Right == "" {
+			return fmt.Errorf("cross-field rule %d must set left and right columns", i+1)
+		}
+		leftType, ok := columnTypes[rule.Left]
+		if !ok {
+			return fmt.Errorf("cross-field rule %d references unknown column %q", i+1, rule.Left)
+		}
+		rightType, ok := columnTypes[rule.Right]
+		if !ok {
+			return fmt.Errorf("cross-field rule %d references unknown column %q", i+1, rule.Right)
+		}
+		switch rule.Operator {
+		case ">", ">=", "<", "<=", "==", "!=":
+		default:
+			return fmt.Errorf("cross-field rule %d has unknown operator %q", i+1, rule.Operator)
+		}
+		leftKind := comparisonKind(leftType)
+		if leftKind == "" {
+			return fmt.Errorf("cross-field rule %d needs date or numeric columns, column %q is %q", i+1, rule.Left, leftType)
+		}
+		if leftKind != comparisonKind(rightType) {
+			return fmt.Errorf("cross-field rule %d compares incompatible column types %q and %q", i+1, leftType, rightType)
+		}
 	}
 	return nil
+}
+
+func comparisonKind(columnType string) string {
+	switch columnType {
+	case "number", "integer":
+		return "number"
+	case "date":
+		return "date"
+	}
+	return ""
 }
 
 // table is a parsed CSV file: header plus data rows.
@@ -200,15 +245,78 @@ func (s *Schema) parseNumber(value string) (float64, error) {
 }
 
 func parseDate(value string, formats []string) error {
+	_, err := parseDateValue(value, formats)
+	return err
+}
+
+func parseDateValue(value string, formats []string) (time.Time, error) {
 	if len(formats) == 0 {
 		formats = []string{"2006-01-02", "02/01/2006", "2006-01-02 15:04:05", time.RFC3339}
 	}
 	for _, layout := range formats {
-		if _, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
-			return nil
+		if t, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
+			return t, nil
 		}
 	}
-	return fmt.Errorf("no layout matches")
+	return time.Time{}, fmt.Errorf("no layout matches")
+}
+
+func compareValues(operator string, cmp int) bool {
+	switch operator {
+	case ">":
+		return cmp > 0
+	case ">=":
+		return cmp >= 0
+	case "<":
+		return cmp < 0
+	case "<=":
+		return cmp <= 0
+	case "==":
+		return cmp == 0
+	case "!=":
+		return cmp != 0
+	}
+	return false
+}
+
+func compareRuleValues(schema *Schema, leftCol, rightCol Column, leftValue, rightValue string) (int, bool) {
+	switch comparisonKind(leftCol.Type) {
+	case "number":
+		left, err := schema.parseNumber(leftValue)
+		if err != nil {
+			return 0, false
+		}
+		right, err := schema.parseNumber(rightValue)
+		if err != nil {
+			return 0, false
+		}
+		switch {
+		case left < right:
+			return -1, true
+		case left > right:
+			return 1, true
+		default:
+			return 0, true
+		}
+	case "date":
+		left, err := parseDateValue(leftValue, leftCol.Formats)
+		if err != nil {
+			return 0, false
+		}
+		right, err := parseDateValue(rightValue, rightCol.Formats)
+		if err != nil {
+			return 0, false
+		}
+		switch {
+		case left.Before(right):
+			return -1, true
+		case left.After(right):
+			return 1, true
+		default:
+			return 0, true
+		}
+	}
+	return 0, false
 }
 
 func parseBool(value string) error {
@@ -248,8 +356,10 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 		index[name] = i
 	}
 	inSchema := make(map[string]bool, len(schema.Columns))
+	columnsByName := make(map[string]Column, len(schema.Columns))
 	for _, col := range schema.Columns {
 		inSchema[col.Name] = true
+		columnsByName[col.Name] = col
 		if _, ok := index[col.Name]; !ok {
 			add("error", "missing_column", 1, col.Name, "", "column declared in the schema is not in the file")
 		}
@@ -387,6 +497,29 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 			} else {
 				seenComposite[k][key] = line
 			}
+		}
+
+		for _, rule := range schema.CrossFieldRules {
+			leftRaw, okLeft := cell(rule.Left)
+			rightRaw, okRight := cell(rule.Right)
+			if !okLeft || !okRight {
+				continue
+			}
+			leftValue := strings.TrimSpace(leftRaw)
+			rightValue := strings.TrimSpace(rightRaw)
+			if schema.isMissing(leftValue) || schema.isMissing(rightValue) {
+				continue
+			}
+			cmp, valid := compareRuleValues(schema, columnsByName[rule.Left], columnsByName[rule.Right], leftValue, rightValue)
+			if !valid || compareValues(rule.Operator, cmp) {
+				continue
+			}
+			message := fmt.Sprintf("%s %s %s does not hold (%s=%s, %s=%s)",
+				rule.Left, rule.Operator, rule.Right, rule.Left, leftValue, rule.Right, rightValue)
+			if rule.Name != "" {
+				message = fmt.Sprintf("rule %s failed: %s", rule.Name, message)
+			}
+			add("error", "cross_field_violation", line, rule.Left, leftRaw, message)
 		}
 	}
 

@@ -87,6 +87,34 @@ unique_keys:
   - [amostra_id, coleta]
 ```
 
+### Cross-field rules
+
+Rules that compare two columns go in `cross_field_rules`. Both columns
+must be dates or both numeric, and `operator` is one of `>=`, `>`, `<=`,
+`<`, `==` or `!=`. Missing or invalid cells are skipped because the
+column checks already report them. Violations are errors with rule
+`cross_field_violation`.
+
+```yaml
+cross_field_rules:
+  - name: data_fim_apos_inicio
+    left: data_fim
+    operator: ">="
+    right: data_inicio
+  - name: peso_final_nao_diminui
+    left: peso_final_g
+    operator: ">="
+    right: peso_inicial_g
+```
+
+`examples/estudo.csv`, `examples/estudo.xlsx` (sheet `coletas`) and
+`examples/estudo.yaml` show both checks:
+
+```sh
+labcheck check examples/estudo.csv --schema examples/estudo.yaml
+labcheck check examples/estudo.xlsx --schema examples/estudo.yaml --sheet coletas
+```
+
 Brazilian Excel exports are first class: semicolon delimiters and decimal
 commas are detected and parsed correctly. In XLSX files, `delimiter` is
 ignored and `decimal` applies to the cell values read from the sheet. Run
@@ -97,6 +125,7 @@ file, then edit it down to the rules you mean.
 
 - CSV and XLSX input, with `--sheet` to select a worksheet
 - JSON and YAML schemas
+- Cross-field date and numeric comparisons declared in the schema (`cross_field_violation`)
 - Missing, duplicated and unexpected columns
 - Ragged rows and fully duplicated rows
 - Empty required values, including `NA`, `N/A` and `null`
@@ -118,7 +147,6 @@ go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
 
 ## Roadmap
 
-- Cross-field rules, such as end date after start date
 - Unit mix-up detection across magnitude clusters
 - A GitHub Action so a dataset repository validates itself on every push
 

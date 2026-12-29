@@ -1,0 +1,41 @@
+delimiter: ";"
+decimal: ","
+columns:
+  - name: amostra_id
+    type: string
+    required: true
+    unique: true
+    pattern: "^E-[0-9]+$"
+  - name: data_inicio
+    type: date
+    required: true
+    formats:
+      - "2006-01-02"
+  - name: data_fim
+    type: date
+    required: true
+    formats:
+      - "2006-01-02"
+  - name: peso_inicial_g
+    type: number
+    required: true
+    min: 0
+  - name: peso_final_g
+    type: number
+    required: true
+    min: 0
+  - name: grupo
+    type: string
+    required: true
+    allowed:
+      - controle
+      - tratamento
+cross_field_rules:
+  - name: data_fim_apos_inicio
+    left: data_fim
+    operator: ">="
+    right: data_inicio
+  - name: peso_final_nao_diminui
+    left: peso_final_g
+    operator: ">="
+    right: peso_inicial_g
