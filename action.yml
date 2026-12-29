@@ -1,0 +1,85 @@
+name: labcheck
+description: Audit research spreadsheets before they break your analysis
+author: isaacsarmento
+
+branding:
+  icon: check-square
+  color: green
+
+inputs:
+  file:
+    description: Path to the CSV or XLSX file to audit
+    required: true
+  schema:
+    description: Path to the JSON or YAML schema
+    required: true
+  sheet:
+    description: Worksheet name for XLSX files (default is the first sheet)
+    required: false
+    default: ""
+  format:
+    description: Report format for the step output (text, json, markdown or html)
+    required: false
+    default: text
+  strict:
+    description: Treat warnings as failures
+    required: false
+    default: "false"
+  out:
+    description: Write the report to this path instead of the log
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version: "1.23"
+        cache: false
+    - name: Build labcheck
+      shell: bash
+      run: |
+        bin="$RUNNER_TEMP/labcheck"
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          bin="$bin.exe"
+        fi
+        (cd "$GITHUB_ACTION_PATH" && go build -o "$bin" ./cmd/labcheck)
+        echo "LABCHECK_BIN=$bin" >> "$GITHUB_ENV"
+    - name: Run labcheck
+      shell: bash
+      env:
+        INPUT_FILE: ${{ inputs.file }}
+        INPUT_SCHEMA: ${{ inputs.schema }}
+        INPUT_SHEET: ${{ inputs.sheet }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_OUT: ${{ inputs.out }}
+      run: |
+        args=(check "$INPUT_FILE" --schema "$INPUT_SCHEMA" --format "$INPUT_FORMAT")
+        summary_args=(check "$INPUT_FILE" --schema "$INPUT_SCHEMA" --format markdown)
+        if [ -n "$INPUT_SHEET" ]; then
+          args+=(--sheet "$INPUT_SHEET")
+          summary_args+=(--sheet "$INPUT_SHEET")
+        fi
+        if [ "$INPUT_STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        if [ -n "$INPUT_OUT" ]; then
+          args+=(--out "$INPUT_OUT")
+        fi
+
+        set +e
+        "$LABCHECK_BIN" "${args[@]}"
+        status=$?
+        set -e
+
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "## labcheck"
+            echo ""
+            "$LABCHECK_BIN" "${summary_args[@]}" 2>&1 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        exit "$status"
