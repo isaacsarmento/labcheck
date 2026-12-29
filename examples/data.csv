@@ -1,0 +1,7 @@
+sample_id;collection_date;temperature_c;group
+A-001;2026-12-01;24,5;control
+A-002;2026-12-01;25,1;control
+A-002;2026-12-02;24,8;treatment
+A-003;02/12/2026;;treatment
+A-004;2026-12-03;245;control
+A-005;2026-12-03;26,0;placebo

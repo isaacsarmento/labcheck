@@ -1,10 +1,12 @@
 # labcheck
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 Audit a research spreadsheet before it quietly breaks your analysis.
 
 `labcheck` is a single-binary CLI written in Go. Point it at a CSV or
 Excel (XLSX) file and it reports duplicate sample IDs, missing required
-values, mixed date formats, values outside the allowed range, unknown
+values, invalid dates, values outside the allowed range, unknown
 categories and possible unit mix-ups, each one with the exact line and
 column. It never modifies your file and it runs fully offline, which
 matters when the data cannot leave the lab.
@@ -14,40 +16,40 @@ matters when the data cannot leave the lab.
 First look at a file you just received, with zero configuration:
 
 ```sh
-labcheck profile dados.csv
+labcheck profile data.csv
 ```
 
 Then enforce the rules your study actually has:
 
 ```sh
-labcheck check dados.csv --schema schema.json
-labcheck check dados.csv --schema schema.yaml
-labcheck check dados.csv --schema schema.json --format markdown --out report.md
-labcheck check dados.csv --schema schema.json --format html --out report.html
-labcheck check dados.csv --schema schema.json --format json
+labcheck check data.csv --schema schema.json
+labcheck check data.csv --schema schema.yaml
+labcheck check data.csv --schema schema.json --format markdown --out report.md
+labcheck check data.csv --schema schema.json --format html --out report.html
+labcheck check data.csv --schema schema.json --format json
 ```
 
 Both `profile` and `check` also read `.xlsx` workbooks. The first worksheet
 is used by default; pass `--sheet` to choose another one:
 
 ```sh
-labcheck profile examples/dados.xlsx --sheet limpo
-labcheck check examples/dados.xlsx --schema examples/schema.json --sheet dados
+labcheck profile examples/data.xlsx --sheet clean
+labcheck check examples/data.xlsx --schema examples/schema.json --sheet data
 ```
 
-The sample workbook `examples/dados.xlsx` has a `dados` sheet with the same
-planted errors as `examples/dados.csv` and a clean `limpo` sheet.
+The sample workbook `examples/data.xlsx` has a `data` sheet with the same
+planted errors as `examples/data.csv` and a `clean` sheet.
 
 Example output:
 
 ```text
-labcheck: dados.csv
+labcheck: data.csv
 6 rows, 4 columns, 4 errors, 0 warnings, 33.3% of rows conform
 
-ERROR   line 4, column amostra_id [duplicate_value] value already appears on line 3 (value: "A-002")
-ERROR   line 5, column temperatura_c [missing_required] required value is empty
-ERROR   line 6, column temperatura_c [above_max] value 245 is above the maximum 60 (value: "245")
-ERROR   line 7, column grupo [value_not_allowed] value is not in the allowed list: controle, tratamento (value: "placebo")
+ERROR   line 4, column sample_id [duplicate_value] value already appears on line 3 (value: "A-002")
+ERROR   line 5, column temperature_c [missing_required] required value is empty
+ERROR   line 6, column temperature_c [above_max] value 245 is above the maximum 60 (value: "245")
+ERROR   line 7, column group [value_not_allowed] value is not in the allowed list: control, treatment (value: "placebo")
 ```
 
 Exit codes are made for scripts and CI: `0` when the file conforms, `1`
@@ -60,69 +62,72 @@ The schema is a small JSON or YAML file that lives next to your data, so
 the rules are versioned with the study instead of living in someone's head.
 Both formats accept the same fields: `.yaml` and `.yml` files are parsed as
 YAML, and every other extension is parsed as JSON. The examples
-`examples/schema.json` and `examples/schema.yaml` are equivalent.
+`examples/schema.json` and `examples/schema.yaml` are equivalent. A date
+column accepts any layout listed in `formats`; a value that matches none is
+reported as `invalid_date`.
 
 ```yaml
 delimiter: ";"
 decimal: ","
 columns:
-  - name: amostra_id
+  - name: sample_id
     type: string
     required: true
     unique: true
     pattern: "^A-[0-9]+$"
-  - name: coleta
+  - name: collection_date
     type: date
     required: true
     formats: ["2006-01-02", "02/01/2006"]
-  - name: temperatura_c
+  - name: temperature_c
     type: number
     required: true
     min: -10
     max: 60
-  - name: grupo
+  - name: group
     type: string
     required: true
-    allowed: [controle, tratamento]
+    allowed: [control, treatment]
 unique_keys:
-  - [amostra_id, coleta]
+  - [sample_id, collection_date]
 ```
 
 ### Cross-field rules
 
 Rules that compare two columns go in `cross_field_rules`. Both columns
 must be dates or both numeric, and `operator` is one of `>=`, `>`, `<=`,
-`<`, `==` or `!=`. Missing or invalid cells are skipped because the
-column checks already report them. Violations are errors with rule
-`cross_field_violation`.
+`<`, `==` or `!=`. Missing or invalid cells are skipped; invalid values
+and missing required values are reported by the column checks. Violations
+are errors with rule `cross_field_violation`.
 
 ```yaml
 cross_field_rules:
-  - name: data_fim_apos_inicio
-    left: data_fim
+  - name: end_date_after_start
+    left: end_date
     operator: ">="
-    right: data_inicio
-  - name: peso_final_nao_diminui
-    left: peso_final_g
+    right: start_date
+  - name: final_weight_not_lower
+    left: final_weight_g
     operator: ">="
-    right: peso_inicial_g
+    right: initial_weight_g
 ```
 
-`examples/estudo.csv`, `examples/estudo.xlsx` (sheet `coletas`) and
-`examples/estudo.yaml` show both cross-field checks and the unit mix-up
+`examples/study.csv`, `examples/study.xlsx` (sheet `samples`) and
+`examples/study.yaml` show both cross-field checks and the unit mix-up
 warning:
 
 ```sh
-labcheck check examples/estudo.csv --schema examples/estudo.yaml
-labcheck check examples/estudo.xlsx --schema examples/estudo.yaml --sheet coletas
+labcheck check examples/study.csv --schema examples/study.yaml
+labcheck check examples/study.xlsx --schema examples/study.yaml --sheet samples
 ```
 
 Brazilian Excel exports are first class: semicolon delimiters and decimal
 commas are detected and parsed correctly. In XLSX files, `delimiter` is
 ignored; numeric cells are read by their stored value and formatted with
 the schema's `decimal` setting, while dates and text cells use their
-displayed values. Run `labcheck profile --format json` to get a suggested
-schema from an existing file, then edit it down to the rules you mean.
+displayed values. Run `labcheck profile data.csv --format json` to get a
+suggested schema from an existing file, then edit it down to the rules
+you mean.
 
 ## Compare two versions
 
@@ -132,22 +137,22 @@ schema: the single column marked `unique`, otherwise the first entry in
 `unique_keys`. Pass `--key` to choose one or more columns explicitly.
 
 ```sh
-labcheck compare dados_v1.csv dados_v2.csv --schema schema.json
-labcheck compare dados_v1.csv dados_v2.csv --schema schema.json --format markdown --out diff.md
-labcheck compare v1.xlsx v2.xlsx --schema schema.yaml --sheet dados --key amostra_id
+labcheck compare data_v1.csv data_v2.csv --schema schema.json
+labcheck compare data_v1.csv data_v2.csv --schema schema.json --format markdown --out diff.md
+labcheck compare data_v1.xlsx data_v2.xlsx --schema schema.yaml --sheet data --key sample_id
 ```
 
 ```text
-labcheck compare: v1.csv -> v2.csv
-key: amostra_id
-old: 4 rows, new: 4 rows, 1 unchanged, 2 changed, 1 added, 1 removed
+labcheck compare: data_v1.csv -> data_v2.csv
+key: sample_id
+old: 4 rows, new: 4 rows, 2 unchanged, 1 changed, 1 added, 1 removed
 
-CHANGED line 3 -> line 3 (amostra_id=A-002)
-  temperatura_c: "25,1" -> "25,9"
-ADDED   line 5 (amostra_id=A-005)
-  coleta="2026-12-04", temperatura_c="25,0", grupo="controle"
-REMOVED line 4 (amostra_id=A-003)
-  coleta="2026-12-02", temperatura_c="24,8", grupo="tratamento"
+CHANGED line 3 -> line 3 (sample_id=A-002)
+  temperature_c: "25,1" -> "25,9"
+ADDED   line 5 (sample_id=A-005)
+  collection_date="2026-12-04", temperature_c="25,0", group="control"
+REMOVED line 4 (sample_id=A-003)
+  collection_date="2026-12-02", temperature_c="24,8", group="treatment"
 ```
 
 Exit codes follow the `diff` convention: `0` when both files match, `1`
@@ -197,7 +202,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: isaacsarmento/labcheck@v0.1.0
         with:
-          file: data/estudo.csv
+          file: data/study.csv
           schema: data/schema.yaml
 ```
 

@@ -1,25 +1,25 @@
 delimiter: ";"
 decimal: ","
 columns:
-  - name: amostra_id
+  - name: sample_id
     type: string
     required: true
     unique: true
     pattern: "^A-[0-9]+$"
-  - name: coleta
+  - name: collection_date
     type: date
     required: true
     formats:
       - "2006-01-02"
       - "02/01/2006"
-  - name: temperatura_c
+  - name: temperature_c
     type: number
     required: true
     min: -10
     max: 60
-  - name: grupo
+  - name: group
     type: string
     required: true
     allowed:
-      - controle
-      - tratamento
+      - control
+      - treatment

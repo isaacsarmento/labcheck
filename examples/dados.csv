@@ -1,7 +1,0 @@
-amostra_id;coleta;temperatura_c;grupo
-A-001;2026-12-01;24,5;controle
-A-002;2026-12-01;25,1;controle
-A-002;2026-12-02;24,8;tratamento
-A-003;02/12/2026;;tratamento
-A-004;2026-12-03;245;controle
-A-005;2026-12-03;26,0;placebo
