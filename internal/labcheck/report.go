@@ -29,8 +29,9 @@ func Render(result *Result, format string) (string, error) {
 func renderText(r *Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "labcheck: %s\n", r.File)
-	fmt.Fprintf(&b, "%d rows, %d columns, %d errors, %d warnings, %.1f%% of rows conform\n\n",
-		r.Rows, r.Columns, r.Errors, r.Warnings, r.Conformance)
+	fmt.Fprintf(&b, "%d %s, %d %s, %d %s, %d %s, %.1f%% of rows conform\n\n",
+		r.Rows, plural(r.Rows, "row"), r.Columns, plural(r.Columns, "column"),
+		r.Errors, plural(r.Errors, "error"), r.Warnings, plural(r.Warnings, "warning"), r.Conformance)
 	if len(r.Issues) == 0 {
 		b.WriteString("No issues found.\n")
 		return b.String()
@@ -98,10 +99,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 	b.WriteString("<h1>labcheck report</h1>\n")
 	fmt.Fprintf(&b, "<p class=\"subtitle\">%s</p>\n", esc(r.File))
 	b.WriteString("<ul class=\"summary\">\n")
-	fmt.Fprintf(&b, "<li><strong>%d</strong>rows</li>\n", r.Rows)
-	fmt.Fprintf(&b, "<li><strong>%d</strong>columns</li>\n", r.Columns)
-	fmt.Fprintf(&b, "<li><strong>%d</strong>errors</li>\n", r.Errors)
-	fmt.Fprintf(&b, "<li><strong>%d</strong>warnings</li>\n", r.Warnings)
+	fmt.Fprintf(&b, "<li><strong>%d</strong>%s</li>\n", r.Rows, plural(r.Rows, "row"))
+	fmt.Fprintf(&b, "<li><strong>%d</strong>%s</li>\n", r.Columns, plural(r.Columns, "column"))
+	fmt.Fprintf(&b, "<li><strong>%d</strong>%s</li>\n", r.Errors, plural(r.Errors, "error"))
+	fmt.Fprintf(&b, "<li><strong>%d</strong>%s</li>\n", r.Warnings, plural(r.Warnings, "warning"))
 	fmt.Fprintf(&b, "<li><strong>%.1f%%</strong>rows conform</li>\n", r.Conformance)
 	b.WriteString("</ul>\n")
 	if len(r.Issues) == 0 {
@@ -143,8 +144,9 @@ func renderComparisonText(c *Comparison) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "labcheck compare: %s -> %s\n", c.OldFile, c.NewFile)
 	fmt.Fprintf(&b, "key: %s\n", strings.Join(c.Key, ", "))
-	fmt.Fprintf(&b, "old: %d rows, new: %d rows, %d unchanged, %d changed, %d added, %d removed\n",
-		c.OldRows, c.NewRows, c.Unchanged, len(c.Changed), len(c.Added), len(c.Removed))
+	fmt.Fprintf(&b, "old: %d %s, new: %d %s, %d unchanged, %d changed, %d added, %d removed\n",
+		c.OldRows, plural(c.OldRows, "row"), c.NewRows, plural(c.NewRows, "row"),
+		c.Unchanged, len(c.Changed), len(c.Added), len(c.Removed))
 	if len(c.AddedColumns) > 0 {
 		fmt.Fprintf(&b, "columns added: %s\n", strings.Join(c.AddedColumns, ", "))
 	}
@@ -180,8 +182,8 @@ func renderComparisonText(c *Comparison) string {
 func renderComparisonMarkdown(c *Comparison) string {
 	var b strings.Builder
 	b.WriteString("# labcheck comparison\n\n")
-	fmt.Fprintf(&b, "- Old file: `%s` (%d rows)\n", c.OldFile, c.OldRows)
-	fmt.Fprintf(&b, "- New file: `%s` (%d rows)\n", c.NewFile, c.NewRows)
+	fmt.Fprintf(&b, "- Old file: `%s` (%d %s)\n", c.OldFile, c.OldRows, plural(c.OldRows, "row"))
+	fmt.Fprintf(&b, "- New file: `%s` (%d %s)\n", c.NewFile, c.NewRows, plural(c.NewRows, "row"))
 	fmt.Fprintf(&b, "- Key: `%s`\n", strings.Join(c.Key, ", "))
 	fmt.Fprintf(&b, "- Unchanged: %d\n- Changed: %d\n- Added: %d\n- Removed: %d\n\n",
 		c.Unchanged, len(c.Changed), len(c.Added), len(c.Removed))
@@ -271,6 +273,13 @@ func mdCell(s string) string {
 	return s
 }
 
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
+}
+
 func RenderProfile(p *Profile, format string) (string, error) {
 	switch format {
 	case "json":
@@ -281,7 +290,7 @@ func RenderProfile(p *Profile, format string) (string, error) {
 		return string(data) + "\n", nil
 	case "text":
 		var b strings.Builder
-		fmt.Fprintf(&b, "labcheck profile: %s\n%d rows\n\n", p.File, p.Rows)
+		fmt.Fprintf(&b, "labcheck profile: %s\n%d %s\n\n", p.File, p.Rows, plural(p.Rows, "row"))
 		for _, col := range p.Columns {
 			fmt.Fprintf(&b, "%s (%s): %d unique, %.1f%% missing",
 				col.Name, col.Type, col.Unique, col.MissingPct)

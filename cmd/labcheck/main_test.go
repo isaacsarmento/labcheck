@@ -60,3 +60,45 @@ func TestRunCheckWritesHTMLReport(t *testing.T) {
 		t.Errorf("unexpected html report:\n%s", data)
 	}
 }
+
+func TestRunCheckExitCodesAndStrict(t *testing.T) {
+	cleanPath := writeMainTemp(t, "clean.csv", "id;peso\n1;10\n")
+	warnPath := writeMainTemp(t, "warn.csv", "id;peso\n1;10\n2;10\n3;1000\n")
+	badPath := writeMainTemp(t, "bad.csv", "id;peso\n1;abc\n")
+	schemaPath := writeMainTemp(t, "schema.json",
+		`{"columns":[{"name":"id","type":"integer"},{"name":"peso","type":"number"}]}`)
+
+	if code := run([]string{"check", cleanPath, "--schema", schemaPath}); code != 0 {
+		t.Errorf("expected exit 0 for clean file, got %d", code)
+	}
+	if code := run([]string{"check", badPath, "--schema", schemaPath}); code != 1 {
+		t.Errorf("expected exit 1 for invalid value, got %d", code)
+	}
+	if code := run([]string{"check", warnPath, "--schema", schemaPath}); code != 0 {
+		t.Errorf("expected exit 0 for warnings without --strict, got %d", code)
+	}
+	if code := run([]string{"check", warnPath, "--schema", schemaPath, "--strict"}); code != 1 {
+		t.Errorf("expected exit 1 for warnings with --strict, got %d", code)
+	}
+	if code := run([]string{"check", cleanPath}); code != 2 {
+		t.Errorf("expected exit 2 without --schema, got %d", code)
+	}
+}
+
+func TestRunUsageExitCodes(t *testing.T) {
+	if code := run([]string{"version"}); code != 0 {
+		t.Errorf("expected exit 0 for version, got %d", code)
+	}
+	if code := run([]string{"help"}); code != 0 {
+		t.Errorf("expected exit 0 for help, got %d", code)
+	}
+	if code := run([]string{"unknown"}); code != 2 {
+		t.Errorf("expected exit 2 for unknown command, got %d", code)
+	}
+	if code := run(nil); code != 2 {
+		t.Errorf("expected exit 2 for missing command, got %d", code)
+	}
+	if code := run([]string{"profile", "missing.csv"}); code != 2 {
+		t.Errorf("expected exit 2 for missing file, got %d", code)
+	}
+}

@@ -1,6 +1,7 @@
 package labcheck
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -649,5 +650,180 @@ func TestProfileInfersTypes(t *testing.T) {
 	}
 	if profile.Columns[2].Type != "string" {
 		t.Errorf("grupo should be string, got %s", profile.Columns[2].Type)
+	}
+}
+
+func TestLoadSchemaRejectsInvalidColumnsAndKeys(t *testing.T) {
+	cases := map[string]string{
+		"empty column name":  `{"columns":[{"name":"","type":"string"}]}`,
+		"duplicate column":   `{"columns":[{"name":"id","type":"string"},{"name":"id","type":"number"}]}`,
+		"min above max":      `{"columns":[{"name":"valor","type":"number","min":10,"max":5}]}`,
+		"bad delimiter":      `{"delimiter":"|","columns":[{"name":"id","type":"string"}]}`,
+		"bad decimal":        `{"decimal":";","columns":[{"name":"id","type":"string"}]}`,
+		"empty unique key":   `{"columns":[{"name":"id","type":"string"}],"unique_keys":[[]]}`,
+		"unknown unique key": `{"columns":[{"name":"id","type":"string"}],"unique_keys":[["id","coleta"]]}`,
+	}
+	for name, content := range cases {
+		path := writeTemp(t, "bad.json", content)
+		if _, err := LoadSchema(path); err == nil {
+			t.Errorf("%s: expected a schema error", name)
+		}
+	}
+}
+
+func TestParseNumberFormats(t *testing.T) {
+	tests := []struct {
+		decimal string
+		value   string
+		want    float64
+		wantErr bool
+	}{
+		{"", "1234.56", 1234.56, false},
+		{"", "24,5", 24.5, false},
+		{"", "1.234,56", 1234.56, false},
+		{"", "1,234.56", 0, true},
+		{",", "24,5", 24.5, false},
+		{",", "1.234,56", 1234.56, false},
+		{",", "1.234", 1234, false},
+		{",", "1,234.56", 0, true},
+		{".", "1.234", 1.234, false},
+		{".", "24,5", 0, true},
+	}
+	for _, tc := range tests {
+		schema := &Schema{Decimal: tc.decimal}
+		got, err := schema.parseNumber(tc.value)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("parseNumber(%q, decimal %q) = %v, want error", tc.value, tc.decimal, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("parseNumber(%q, decimal %q): %v", tc.value, tc.decimal, err)
+			continue
+		}
+		if math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("parseNumber(%q, decimal %q) = %v, want %v", tc.value, tc.decimal, got, tc.want)
+		}
+	}
+}
+
+func TestCheckHeaderAndRowRules(t *testing.T) {
+	csvPath := writeTemp(t, "estrutura.csv", "id;id;extra\n"+
+		"1;2;ok\n"+
+		"3;4\n"+
+		"5;6;ok\n"+
+		"1;2;ok\n")
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "string"},
+		{Name: "ausente", Type: "string"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRule := make(map[string]Issue)
+	for _, issue := range result.Issues {
+		byRule[issue.Rule] = issue
+	}
+	for _, want := range []string{
+		"duplicate_header", "missing_column", "unexpected_column",
+		"ragged_row", "duplicate_row",
+	} {
+		if _, ok := byRule[want]; !ok {
+			t.Errorf("expected rule %q, got issues %+v", want, result.Issues)
+		}
+	}
+	if issue := byRule["duplicate_header"]; issue.Line != 1 || issue.Column != "id" || issue.Severity != "error" {
+		t.Errorf("unexpected duplicate_header issue: %+v", issue)
+	}
+	if issue := byRule["missing_column"]; issue.Line != 1 || issue.Column != "ausente" || issue.Severity != "error" {
+		t.Errorf("unexpected missing_column issue: %+v", issue)
+	}
+	if issue := byRule["unexpected_column"]; issue.Line != 1 || issue.Column != "extra" || issue.Severity != "warning" {
+		t.Errorf("unexpected unexpected_column issue: %+v", issue)
+	}
+	if issue := byRule["ragged_row"]; issue.Line != 3 || issue.Severity != "error" {
+		t.Errorf("unexpected ragged_row issue: %+v", issue)
+	}
+	if issue := byRule["duplicate_row"]; issue.Line != 5 || issue.Severity != "warning" {
+		t.Errorf("unexpected duplicate_row issue: %+v", issue)
+	}
+	if result.Errors != 3 || result.Warnings != 2 {
+		t.Errorf("expected 3 errors and 2 warnings, got %d and %d", result.Errors, result.Warnings)
+	}
+}
+
+func TestCheckFieldRules(t *testing.T) {
+	csvPath := writeTemp(t, "campos.csv", "id;inteiro;valor;ativo;peso\n"+
+		"1;1.5;abc;talvez; 20 \n"+
+		"2;2;5;sim;30\n")
+	schema := &Schema{Delimiter: ";", Columns: []Column{
+		{Name: "id", Type: "string"},
+		{Name: "inteiro", Type: "integer"},
+		{Name: "valor", Type: "number", Min: floatPtr(10)},
+		{Name: "ativo", Type: "boolean"},
+		{Name: "peso", Type: "number"},
+	}}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRule := make(map[string]Issue)
+	for _, issue := range result.Issues {
+		byRule[issue.Rule] = issue
+	}
+	for _, want := range []string{
+		"invalid_integer", "invalid_number", "invalid_boolean",
+		"surrounding_spaces", "below_min",
+	} {
+		if _, ok := byRule[want]; !ok {
+			t.Errorf("expected rule %q, got issues %+v", want, result.Issues)
+		}
+	}
+	if issue := byRule["invalid_integer"]; issue.Line != 2 || issue.Column != "inteiro" || issue.Value != "1.5" {
+		t.Errorf("unexpected invalid_integer issue: %+v", issue)
+	}
+	if issue := byRule["invalid_boolean"]; issue.Line != 2 || issue.Column != "ativo" {
+		t.Errorf("unexpected invalid_boolean issue: %+v", issue)
+	}
+	if issue := byRule["surrounding_spaces"]; issue.Line != 2 || issue.Column != "peso" || issue.Severity != "warning" {
+		t.Errorf("unexpected surrounding_spaces issue: %+v", issue)
+	}
+	if issue := byRule["below_min"]; issue.Line != 3 || issue.Column != "valor" || issue.Value != "5" {
+		t.Errorf("unexpected below_min issue: %+v", issue)
+	}
+	if result.Errors != 4 || result.Warnings != 1 {
+		t.Errorf("expected 4 errors and 1 warning, got %d and %d", result.Errors, result.Warnings)
+	}
+}
+
+func TestCheckDuplicateUniqueKey(t *testing.T) {
+	csvPath := writeTemp(t, "chave.csv", "id;coleta;valor\n"+
+		"1;2026-01-01;10\n"+
+		"1;2026-01-02;20\n"+
+		"1;2026-01-01;30\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "coleta", Type: "date", Formats: []string{"2006-01-02"}},
+			{Name: "valor", Type: "number"},
+		},
+		UniqueKeys: [][]string{{"id", "coleta"}},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 1 || result.Warnings != 0 {
+		t.Fatalf("expected 1 error and no warnings, got %+v", result.Issues)
+	}
+	issue := result.Issues[0]
+	if issue.Rule != "duplicate_key" || issue.Line != 4 || issue.Column != "id+coleta" || issue.Value != "1 + 2026-01-01" {
+		t.Errorf("unexpected issue: %+v", issue)
 	}
 }

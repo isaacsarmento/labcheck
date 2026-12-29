@@ -1,3 +1,5 @@
+// Package labcheck reads research spreadsheets (CSV and XLSX), profiles their
+// columns and validates rows against a declarative schema.
 package labcheck
 
 import (
@@ -93,12 +95,31 @@ func validateSchema(schema *Schema) error {
 	if len(schema.Columns) == 0 {
 		return fmt.Errorf("schema has no columns")
 	}
+	switch schema.Delimiter {
+	case "", ",", ";", "\t", "tab":
+	default:
+		return fmt.Errorf("unsupported delimiter %q, use \",\", \";\" or \"\\t\"", schema.Delimiter)
+	}
+	switch schema.Decimal {
+	case "", ".", ",":
+	default:
+		return fmt.Errorf("unsupported decimal separator %q, use \".\" or \",\"", schema.Decimal)
+	}
 	columnTypes := make(map[string]string, len(schema.Columns))
 	for _, col := range schema.Columns {
+		if col.Name == "" {
+			return fmt.Errorf("column name is empty")
+		}
+		if _, ok := columnTypes[col.Name]; ok {
+			return fmt.Errorf("column %q is declared more than once", col.Name)
+		}
 		switch col.Type {
 		case "string", "number", "integer", "date", "boolean", "":
 		default:
 			return fmt.Errorf("column %q has unknown type %q", col.Name, col.Type)
+		}
+		if col.Min != nil && col.Max != nil && *col.Min > *col.Max {
+			return fmt.Errorf("column %q has min %g greater than max %g", col.Name, *col.Min, *col.Max)
 		}
 		if col.Pattern != "" {
 			if _, err := regexp.Compile(col.Pattern); err != nil {
@@ -106,6 +127,16 @@ func validateSchema(schema *Schema) error {
 			}
 		}
 		columnTypes[col.Name] = col.Type
+	}
+	for i, key := range schema.UniqueKeys {
+		if len(key) == 0 {
+			return fmt.Errorf("unique key %d has no columns", i+1)
+		}
+		for _, name := range key {
+			if _, ok := columnTypes[name]; !ok {
+				return fmt.Errorf("unique key %d references unknown column %q", i+1, name)
+			}
+		}
 	}
 	for i, rule := range schema.CrossFieldRules {
 		if rule.Left == "" || rule.Right == "" {
@@ -145,7 +176,8 @@ func comparisonKind(columnType string) string {
 	return ""
 }
 
-// table is a parsed CSV file: header plus data rows.
+// table is a parsed input file: the header plus data rows. It is shared by
+// the CSV and XLSX readers.
 type table struct {
 	header []string
 	rows   [][]string
@@ -233,13 +265,30 @@ func (s *Schema) isMissing(value string) bool {
 	return false
 }
 
-// parseNumber accepts "1234.56" and, when the schema says decimal comma
-// (or the value clearly uses one), the Brazilian "1.234,56".
+// parseNumber accepts plain numbers, decimal commas like "24,5" and Brazilian
+// thousands separators like "1.234,56". An explicit decimal "." rejects commas,
+// while the default (empty) accepts both dot-decimal and comma-decimal values.
 func (s *Schema) parseNumber(value string) (float64, error) {
 	v := strings.ReplaceAll(strings.TrimSpace(value), " ", "")
-	if s.Decimal == "," || (strings.Contains(v, ",") && !strings.Contains(v, ".")) {
+	switch {
+	case s.Decimal == ",":
+		if strings.Contains(v, ".") && strings.Contains(v, ",") &&
+			strings.LastIndex(v, ".") > strings.LastIndex(v, ",") {
+			return 0, fmt.Errorf("invalid number %q", value)
+		}
 		v = strings.ReplaceAll(v, ".", "")
-		v = strings.ReplaceAll(v, ",", ".")
+		v = strings.Replace(v, ",", ".", 1)
+	case strings.Contains(v, ","):
+		if s.Decimal != "" {
+			return 0, fmt.Errorf("invalid number %q", value)
+		}
+		if strings.Contains(v, ".") {
+			if strings.LastIndex(v, ".") > strings.LastIndex(v, ",") {
+				return 0, fmt.Errorf("invalid number %q", value)
+			}
+			v = strings.ReplaceAll(v, ".", "")
+		}
+		v = strings.Replace(v, ",", ".", 1)
 	}
 	return strconv.ParseFloat(v, 64)
 }
@@ -545,7 +594,7 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 		}
 	}
 
-	sort.Slice(result.Issues, func(i, j int) bool {
+	sort.SliceStable(result.Issues, func(i, j int) bool {
 		a, b := result.Issues[i], result.Issues[j]
 		if a.Line != b.Line {
 			return a.Line < b.Line
