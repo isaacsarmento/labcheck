@@ -124,10 +124,15 @@ labcheck check examples/study.xlsx --schema examples/study.yaml --sheet samples
 ```
 
 Exportações brasileiras do Excel são suportadas nativamente: delimitadores
-ponto e vírgula e vírgulas decimais são detectados e lidos corretamente. Em
-arquivos XLSX, `delimiter` é ignorado; células numéricas são lidas pelo valor
-armazenado e formatadas com a configuração `decimal` do schema, enquanto
-datas e textos usam o valor exibido. Rode
+ponto e vírgula e vírgulas decimais são detectados e lidos corretamente.
+Quando `decimal` é `,` (ou detectado automaticamente em valores com vírgula
+decimal), pontos são aceitos como separadores de milhar apenas em
+agrupamentos válidos como `1.234,56`; valores malformados como `12.5` ou
+`1.23,4` são reportados como `invalid_number` em vez de serem
+reinterpretados em silêncio. Um `decimal` explícito `.` rejeita vírgulas.
+Em arquivos XLSX, `delimiter` é ignorado; células numéricas são lidas pelo
+valor armazenado e formatadas com a configuração `decimal` do schema,
+enquanto datas e textos usam o valor exibido. Rode
 `labcheck profile data.csv --format json` para gerar um schema sugerido a
 partir de um arquivo existente e depois edite para deixar só as regras que
 você quer.

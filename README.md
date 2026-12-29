@@ -122,12 +122,16 @@ labcheck check examples/study.xlsx --schema examples/study.yaml --sheet samples
 ```
 
 Brazilian Excel exports are first class: semicolon delimiters and decimal
-commas are detected and parsed correctly. In XLSX files, `delimiter` is
-ignored; numeric cells are read by their stored value and formatted with
-the schema's `decimal` setting, while dates and text cells use their
-displayed values. Run `labcheck profile data.csv --format json` to get a
-suggested schema from an existing file, then edit it down to the rules
-you mean.
+commas are detected and parsed correctly. When `decimal` is `,` (or
+detected automatically from comma-decimal values), dots are accepted as
+thousands separators only in valid groups such as `1.234,56`; malformed
+values like `12.5` or `1.23,4` are reported as `invalid_number` instead of
+being silently reinterpreted. An explicit `decimal` of `.` rejects commas.
+In XLSX files, `delimiter` is ignored; numeric cells are read by their
+stored value and formatted with the schema's `decimal` setting, while
+dates and text cells use their displayed values. Run
+`labcheck profile data.csv --format json` to get a suggested schema from
+an existing file, then edit it down to the rules you mean.
 
 ## Compare two versions
 

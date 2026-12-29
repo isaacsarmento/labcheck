@@ -266,31 +266,120 @@ func (s *Schema) isMissing(value string) bool {
 }
 
 // parseNumber accepts plain numbers, decimal commas like "24,5" and Brazilian
-// thousands separators like "1.234,56". An explicit decimal "." rejects commas,
-// while the default (empty) accepts both dot-decimal and comma-decimal values.
+// thousands separators like "1.234,56". A dot is only accepted as a thousands
+// separator when it forms valid groups: 1 to 3 leading digits without a leading
+// zero, then groups of exactly 3. An explicit decimal "." rejects commas, while
+// the default (empty) accepts both dot-decimal and comma-decimal values.
 func (s *Schema) parseNumber(value string) (float64, error) {
 	v := strings.ReplaceAll(strings.TrimSpace(value), " ", "")
-	switch {
-	case s.Decimal == ",":
-		if strings.Contains(v, ".") && strings.Contains(v, ",") &&
-			strings.LastIndex(v, ".") > strings.LastIndex(v, ",") {
-			return 0, fmt.Errorf("invalid number %q", value)
-		}
-		v = strings.ReplaceAll(v, ".", "")
-		v = strings.Replace(v, ",", ".", 1)
-	case strings.Contains(v, ","):
-		if s.Decimal != "" {
-			return 0, fmt.Errorf("invalid number %q", value)
-		}
-		if strings.Contains(v, ".") {
-			if strings.LastIndex(v, ".") > strings.LastIndex(v, ",") {
-				return 0, fmt.Errorf("invalid number %q", value)
-			}
-			v = strings.ReplaceAll(v, ".", "")
-		}
-		v = strings.Replace(v, ",", ".", 1)
+	if v == "" {
+		return 0, fmt.Errorf("invalid number %q", value)
 	}
-	return strconv.ParseFloat(v, 64)
+	var normalized string
+	var err error
+	switch s.Decimal {
+	case ",":
+		normalized, err = normalizeCommaDecimal(v)
+	case ".":
+		if strings.Contains(v, ",") {
+			return 0, fmt.Errorf("invalid number %q", value)
+		}
+		normalized = v
+	default:
+		normalized, err = normalizeAutoDecimal(v)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("invalid number %q", value)
+	}
+	n, err := strconv.ParseFloat(normalized, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid number %q", value)
+	}
+	return n, nil
+}
+
+func normalizeCommaDecimal(v string) (string, error) {
+	sign := ""
+	if strings.HasPrefix(v, "+") || strings.HasPrefix(v, "-") {
+		sign, v = v[:1], v[1:]
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) > 2 {
+		return "", fmt.Errorf("too many decimal separators")
+	}
+	intPart := parts[0]
+	fracPart := ""
+	hasFraction := len(parts) == 2
+	if hasFraction {
+		fracPart = parts[1]
+		if fracPart == "" || !allDigits(fracPart) {
+			return "", fmt.Errorf("invalid decimal digits")
+		}
+	}
+	digits, err := normalizeIntegerPart(intPart)
+	if err != nil {
+		return "", err
+	}
+	if hasFraction {
+		return sign + digits + "." + fracPart, nil
+	}
+	return sign + digits, nil
+}
+
+func normalizeIntegerPart(part string) (string, error) {
+	if part == "" {
+		return "", fmt.Errorf("missing integer part")
+	}
+	if strings.Contains(part, ".") {
+		if !validThousandsGrouping(part) {
+			return "", fmt.Errorf("invalid thousands grouping")
+		}
+		return strings.ReplaceAll(part, ".", ""), nil
+	}
+	if !allDigits(part) {
+		return "", fmt.Errorf("invalid integer digits")
+	}
+	return part, nil
+}
+
+func normalizeAutoDecimal(v string) (string, error) {
+	comma := strings.LastIndex(v, ",")
+	if comma < 0 {
+		return v, nil
+	}
+	if strings.Count(v, ",") > 1 {
+		return "", fmt.Errorf("too many decimal separators")
+	}
+	if dot := strings.LastIndex(v, "."); dot > comma {
+		return "", fmt.Errorf("invalid decimal separator order")
+	}
+	return normalizeCommaDecimal(v)
+}
+
+func validThousandsGrouping(part string) bool {
+	groups := strings.Split(part, ".")
+	if len(groups) < 2 {
+		return false
+	}
+	first := groups[0]
+	if len(first) < 1 || len(first) > 3 || first[0] == '0' || !allDigits(first) {
+		return false
+	}
+	for _, group := range groups[1:] {
+		if len(group) != 3 || !allDigits(group) {
+			return false
+		}
+	}
+	return true
+}
+
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func parseDate(value string, formats []string) error {

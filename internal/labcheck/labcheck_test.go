@@ -708,6 +708,87 @@ func TestParseNumberFormats(t *testing.T) {
 	}
 }
 
+func TestParseNumberRejectsInvalidThousandsGrouping(t *testing.T) {
+	tests := []struct {
+		decimal string
+		value   string
+		want    float64
+		wantErr bool
+	}{
+		{",", "1.234", 1234, false},
+		{",", "1.234,5", 1234.5, false},
+		{",", "-12.345.678,9", -12345678.9, false},
+		{",", "12,5", 12.5, false},
+		{",", "-0,75", -0.75, false},
+		{",", "12.5", 0, true},
+		{",", "0.75", 0, true},
+		{",", "0.750", 0, true},
+		{",", "1.23,4", 0, true},
+		{",", "1..234", 0, true},
+		{",", "1234.567", 0, true},
+		{".", "12,5", 0, true},
+		{".", "1,234.56", 0, true},
+		{"", "1.234,56", 1234.56, false},
+		{"", "12.5", 12.5, false},
+		{"", "0.75", 0.75, false},
+		{"", "1.23,4", 0, true},
+		{"", "1234.567,8", 0, true},
+	}
+	for _, tc := range tests {
+		schema := &Schema{Decimal: tc.decimal}
+		got, err := schema.parseNumber(tc.value)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("parseNumber(%q, decimal %q) = %v, want error", tc.value, tc.decimal, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("parseNumber(%q, decimal %q): %v", tc.value, tc.decimal, err)
+			continue
+		}
+		if math.Abs(got-tc.want) > 1e-9*math.Max(1, math.Abs(tc.want)) {
+			t.Errorf("parseNumber(%q, decimal %q) = %v, want %v", tc.value, tc.decimal, got, tc.want)
+		}
+	}
+}
+
+func TestCheckReportsInvalidThousandsGrouping(t *testing.T) {
+	csvPath := writeTemp(t, "grouping.csv", "id;valor\n"+
+		"1;12.5\n"+
+		"2;1.234,5\n"+
+		"3;0.75\n"+
+		"4;1.23,4\n")
+	schema := &Schema{
+		Delimiter: ";",
+		Decimal:   ",",
+		Columns: []Column{
+			{Name: "id", Type: "string"},
+			{Name: "valor", Type: "number"},
+		},
+	}
+
+	result, err := CheckFile(csvPath, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Errors != 3 || result.Warnings != 0 {
+		t.Fatalf("expected 3 errors and no warnings, got %+v", result.Issues)
+	}
+	want := []Issue{
+		{Severity: "error", Rule: "invalid_number", Line: 2, Column: "valor", Value: "12.5"},
+		{Severity: "error", Rule: "invalid_number", Line: 4, Column: "valor", Value: "0.75"},
+		{Severity: "error", Rule: "invalid_number", Line: 5, Column: "valor", Value: "1.23,4"},
+	}
+	for i, wantIssue := range want {
+		got := result.Issues[i]
+		if got.Severity != wantIssue.Severity || got.Rule != wantIssue.Rule ||
+			got.Line != wantIssue.Line || got.Column != wantIssue.Column || got.Value != wantIssue.Value {
+			t.Errorf("issue %d = %+v, want %+v", i, got, wantIssue)
+		}
+	}
+}
+
 func TestCheckHeaderAndRowRules(t *testing.T) {
 	csvPath := writeTemp(t, "estrutura.csv", "id;id;extra\n"+
 		"1;2;ok\n"+
