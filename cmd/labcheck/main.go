@@ -42,8 +42,8 @@ func usage() {
 	fmt.Fprint(os.Stderr, `labcheck audits research spreadsheets before they break your analysis.
 
 Usage:
-  labcheck profile <file.csv>
-  labcheck check <file.csv> --schema <schema.json> [--format text|json|markdown] [--strict] [--out report.md]
+  labcheck profile <file.csv|file.xlsx> [--sheet <name>] [--format text|json]
+  labcheck check <file.csv|file.xlsx> --schema <schema.json> [--sheet <name>] [--format text|json|markdown] [--strict] [--out report.md]
   labcheck version
 
 Exit codes:
@@ -59,12 +59,13 @@ func runCheck(args []string) int {
 	format := fs.String("format", "text", "output format: text, json or markdown")
 	strict := fs.Bool("strict", false, "treat warnings as failures")
 	out := fs.String("out", "", "write the report to this file instead of stdout")
+	sheet := fs.String("sheet", "", "worksheet name for XLSX files (default: first sheet)")
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return 2
 	}
 	if len(positional) != 1 || *schemaPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: labcheck check <file.csv> --schema <schema.json>")
+		fmt.Fprintln(os.Stderr, "usage: labcheck check <file.csv|file.xlsx> --schema <schema.json> [--sheet <name>]")
 		return 2
 	}
 
@@ -74,7 +75,7 @@ func runCheck(args []string) int {
 		return 2
 	}
 
-	result, err := labcheck.CheckFile(positional[0], schema)
+	result, err := labcheck.CheckFileSheet(positional[0], schema, *sheet)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "check:", err)
 		return 2
@@ -104,16 +105,17 @@ func runCheck(args []string) int {
 func runProfile(args []string) int {
 	fs := flag.NewFlagSet("profile", flag.ContinueOnError)
 	format := fs.String("format", "text", "output format: text or json")
+	sheet := fs.String("sheet", "", "worksheet name for XLSX files (default: first sheet)")
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return 2
 	}
 	if len(positional) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: labcheck profile <file.csv>")
+		fmt.Fprintln(os.Stderr, "usage: labcheck profile <file.csv|file.xlsx> [--sheet <name>] [--format text|json]")
 		return 2
 	}
 
-	profile, err := labcheck.ProfileFile(positional[0])
+	profile, err := labcheck.ProfileFileSheet(positional[0], *sheet)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "profile:", err)
 		return 2

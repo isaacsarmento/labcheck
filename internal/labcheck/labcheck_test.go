@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/xuri/excelize/v2"
 )
 
 func writeTemp(t *testing.T, name, content string) string {
@@ -21,6 +23,42 @@ func rulesOf(result *Result) map[string]bool {
 		rules[issue.Rule] = true
 	}
 	return rules
+}
+
+type xlsxSheet struct {
+	name string
+	rows [][]string
+}
+
+func writeXLSX(t *testing.T, name string, sheets []xlsxSheet) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	file := excelize.NewFile()
+	defer file.Close()
+	for i, sheet := range sheets {
+		if i == 0 {
+			if err := file.SetSheetName("Sheet1", sheet.name); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := file.NewSheet(sheet.name); err != nil {
+			t.Fatal(err)
+		}
+		for r, row := range sheet.rows {
+			for c, value := range row {
+				cell, err := excelize.CoordinatesToCellName(c+1, r+1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := file.SetCellValue(sheet.name, cell, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if err := file.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestCheckFindsLabProblems(t *testing.T) {
@@ -85,6 +123,112 @@ func TestCheckCleanFilePasses(t *testing.T) {
 		t.Errorf("expected 100%% conformance, got %v", result.Conformance)
 	}
 }
+
+func TestCheckReadsXLSXSheets(t *testing.T) {
+	header := []string{"amostra_id", "coleta", "temperatura_c", "grupo"}
+	path := writeXLSX(t, "dados.xlsx", []xlsxSheet{
+		{"dados", [][]string{
+			header,
+			{"A-001", "2026-12-01", "24,5", "controle"},
+			{"A-001", "01/12/2026", "25,0", "controle"},
+			{"A-002", "2026-13-01", "", "tratamento"},
+			{"X9", "2026-12-02", "240", "outro"},
+		}},
+		{"limpo", [][]string{
+			header,
+			{"A-001", "2026-12-01", "24,5", "controle"},
+			{"A-002", "2026-12-02", "25,0", "tratamento"},
+		}},
+	})
+
+	schema := &Schema{
+		Decimal: ",",
+		Columns: []Column{
+			{Name: "amostra_id", Type: "string", Required: true, Unique: true, Pattern: "^A-[0-9]+$"},
+			{Name: "coleta", Type: "date", Required: true},
+			{Name: "temperatura_c", Type: "number", Required: true, Min: floatPtr(-10), Max: floatPtr(60)},
+			{Name: "grupo", Type: "string", Required: true, Allowed: []string{"controle", "tratamento"}},
+		},
+	}
+
+	result, err := CheckFile(path, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"duplicate_value", "invalid_date", "missing_required",
+		"pattern_mismatch", "above_max", "value_not_allowed",
+	} {
+		if !rulesOf(result)[want] {
+			t.Errorf("expected rule %q, got issues %+v", want, result.Issues)
+		}
+	}
+
+	clean, err := CheckFileSheet(path, schema, "limpo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean.Rows != 2 || clean.Errors != 0 || clean.Warnings != 0 {
+		t.Errorf("expected clean sheet with 2 rows, got %+v", clean)
+	}
+
+	profile, err := ProfileFileSheet(path, "limpo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Rows != 2 || len(profile.Columns) != 4 {
+		t.Errorf("unexpected profile: %+v", profile)
+	}
+	if _, err := ProfileFileSheet(path, "nao_existe"); err == nil {
+		t.Error("expected an error for an unknown sheet")
+	}
+	if _, err := CheckFileSheet(path, schema, "nao_existe"); err == nil {
+		t.Error("expected an error for an unknown sheet")
+	}
+}
+
+func TestCheckXLSXPadsTrailingBlanks(t *testing.T) {
+	path := writeXLSX(t, "faltante.xlsx", []xlsxSheet{{
+		"dados",
+		[][]string{
+			{"amostra_id", "coleta", "temperatura_c", "grupo"},
+			{"A-001", "2026-12-01", "24,5"},
+		},
+	}})
+	schema := &Schema{Decimal: ",", Columns: []Column{
+		{Name: "amostra_id", Type: "string", Required: true},
+		{Name: "coleta", Type: "date", Required: true},
+		{Name: "temperatura_c", Type: "number", Required: true},
+		{Name: "grupo", Type: "string", Required: true},
+	}}
+
+	result, err := CheckFile(path, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rulesOf(result)["missing_required"] != true {
+		t.Errorf("expected missing_required for trailing blank cell, got %+v", result.Issues)
+	}
+	if rulesOf(result)["ragged_row"] {
+		t.Errorf("did not expect ragged_row for padded XLSX row, got %+v", result.Issues)
+	}
+}
+
+func TestSheetRejectedForCSV(t *testing.T) {
+	csvPath := writeTemp(t, "ok.csv", "id,valor\n1,10\n")
+	schema := &Schema{Columns: []Column{
+		{Name: "id", Type: "integer", Required: true},
+		{Name: "valor", Type: "number", Required: true},
+	}}
+	if _, err := CheckFileSheet(csvPath, schema, "Sheet1"); err == nil {
+		t.Error("expected an error when using a sheet with CSV")
+	}
+	if _, err := ProfileFileSheet(csvPath, "Sheet1"); err == nil {
+		t.Error("expected an error when using a sheet with CSV")
+	}
+}
+
+func floatPtr(v float64) *float64 { return &v }
 
 func TestProfileInfersTypes(t *testing.T) {
 	csvPath := writeTemp(t, "dados.csv", "id;temperatura;grupo\n1;24,5;controle\n2;25,0;tratamento\n")

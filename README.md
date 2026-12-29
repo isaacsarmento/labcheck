@@ -2,12 +2,12 @@
 
 Audit a research spreadsheet before it quietly breaks your analysis.
 
-`labcheck` is a single-binary CLI written in Go. Point it at a CSV file and
-it reports duplicate sample IDs, missing required values, mixed date
-formats, values outside the allowed range, unknown categories and
-possible unit mix-ups, each one with the exact line and column. It never
-modifies your file and it runs fully offline, which matters when the data
-cannot leave the lab.
+`labcheck` is a single-binary CLI written in Go. Point it at a CSV or
+Excel (XLSX) file and it reports duplicate sample IDs, missing required
+values, mixed date formats, values outside the allowed range, unknown
+categories and possible unit mix-ups, each one with the exact line and
+column. It never modifies your file and it runs fully offline, which
+matters when the data cannot leave the lab.
 
 ## Quick start
 
@@ -24,6 +24,17 @@ labcheck check dados.csv --schema schema.json
 labcheck check dados.csv --schema schema.json --format markdown --out report.md
 labcheck check dados.csv --schema schema.json --format json
 ```
+
+Both `profile` and `check` also read `.xlsx` workbooks. The first worksheet
+is used by default; pass `--sheet` to choose another one:
+
+```sh
+labcheck profile examples/dados.xlsx --sheet limpo
+labcheck check examples/dados.xlsx --schema examples/schema.json --sheet dados
+```
+
+The sample workbook `examples/dados.xlsx` has a `dados` sheet with the same
+planted errors as `examples/dados.csv` and a clean `limpo` sheet.
 
 Example output:
 
@@ -61,12 +72,14 @@ are versioned with the study instead of living in someone's head.
 ```
 
 Brazilian Excel exports are first class: semicolon delimiters and decimal
-commas are detected and parsed correctly. Run `labcheck profile
---format json` to get a suggested schema from an existing file, then edit
-it down to the rules you mean.
+commas are detected and parsed correctly. In XLSX files, `delimiter` is
+ignored and `decimal` applies to the cell values read from the sheet. Run
+`labcheck profile --format json` to get a suggested schema from an existing
+file, then edit it down to the rules you mean.
 
-## Checks in v0.1
+## Checks
 
+- CSV and XLSX input, with `--sheet` to select a worksheet
 - Missing, duplicated and unexpected columns
 - Ragged rows and fully duplicated rows
 - Empty required values, including `NA`, `N/A` and `null`
@@ -88,7 +101,6 @@ go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
 
 ## Roadmap
 
-- XLSX input, because that is what labs actually send
 - YAML schemas
 - Cross-field rules, such as end date after start date
 - Unit mix-up detection across magnitude clusters

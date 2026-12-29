@@ -28,7 +28,11 @@ type ColumnProfile struct {
 }
 
 func ProfileFile(path string) (*Profile, error) {
-	t, err := readCSV(path, "")
+	return ProfileFileSheet(path, "")
+}
+
+func ProfileFileSheet(path, sheet string) (*Profile, error) {
+	t, err := readTable(path, "", sheet)
 	if err != nil {
 		return nil, err
 	}

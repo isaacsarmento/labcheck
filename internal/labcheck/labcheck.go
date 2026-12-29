@@ -88,6 +88,16 @@ type table struct {
 	rows   [][]string
 }
 
+func readTable(path, delimiter, sheet string) (*table, error) {
+	if isXLSXPath(path) {
+		return readXLSX(path, sheet)
+	}
+	if sheet != "" {
+		return nil, fmt.Errorf("sheet selection is only supported for XLSX files")
+	}
+	return readCSV(path, delimiter)
+}
+
 func readCSV(path, delimiter string) (*table, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -191,9 +201,14 @@ func parseBool(value string) error {
 	return fmt.Errorf("not a boolean")
 }
 
-// CheckFile validates one CSV file against the schema.
+// CheckFile validates one CSV or XLSX file against the schema.
 func CheckFile(path string, schema *Schema) (*Result, error) {
-	t, err := readCSV(path, schema.Delimiter)
+	return CheckFileSheet(path, schema, "")
+}
+
+// CheckFileSheet validates a file and selects an XLSX sheet when given.
+func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) {
+	t, err := readTable(path, schema.Delimiter, sheet)
 	if err != nil {
 		return nil, err
 	}
