@@ -240,6 +240,11 @@ warning; use `--strict` if warnings should fail a CI run.
 
 ## Testing and fuzzing
 
+`labcheck` requires Go 1.26.0 or newer (the `go` directive in `go.mod`). CI
+runs `go vet ./...` and `go test ./...` on Linux, Windows and macOS with both
+the minimum supported Go version and the current stable release; `gofmt` is
+checked once on Linux.
+
 `go test ./...` runs the unit tests and the seed corpus of every fuzz target,
 including Brazilian CSV inputs with semicolon delimiters, decimal commas,
 thousands separators, accented UTF-8, BOM, quoted fields, invalid UTF-8 and
@@ -263,7 +268,8 @@ test. CI only runs the seed corpus, never an open-ended fuzz session.
 
 ## Install
 
-Download a binary from the releases page, or build from source:
+Download a binary from the releases page, or build from source with Go
+1.26.0 or newer:
 
 ```sh
 go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest

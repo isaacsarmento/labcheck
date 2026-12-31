@@ -252,6 +252,11 @@ use `--strict` se avisos devem fazer uma execução de CI falhar.
 
 ## Testes e fuzzing
 
+O `labcheck` exige Go 1.26.0 ou mais recente (a diretiva `go` no `go.mod`). A
+CI roda `go vet ./...` e `go test ./...` em Linux, Windows e macOS com a versão
+mínima suportada do Go e com a versão estável atual; o `gofmt` é verificado
+uma vez no Linux.
+
 `go test ./...` roda os testes unitários e o corpus semente de cada alvo de
 fuzz, incluindo entradas brasileiras com ponto e vírgula, vírgula decimal,
 separador de milhar, UTF-8 acentuado, BOM, campos entre aspas, UTF-8 inválido e
@@ -276,7 +281,8 @@ sem prazo.
 
 ## Instalação
 
-Baixe um binário na página de releases ou compile a partir do código-fonte:
+Baixe um binário na página de releases ou compile a partir do código-fonte
+com Go 1.26.0 ou mais recente:
 
 ```sh
 go install github.com/isaacsarmento/labcheck/cmd/labcheck@latest
