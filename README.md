@@ -238,6 +238,29 @@ warns when a minority group sits at least 100x away from the dominant
 cluster, for example milligrams mixed into a gram column. It is always a
 warning; use `--strict` if warnings should fail a CI run.
 
+## Testing and fuzzing
+
+`go test ./...` runs the unit tests and the seed corpus of every fuzz target,
+including Brazilian CSV inputs with semicolon delimiters, decimal commas,
+thousands separators, accented UTF-8, BOM, quoted fields, invalid UTF-8 and
+malformed JSON/YAML schemas.
+
+The fuzz targets live in `internal/labcheck/fuzz_test.go`. To run one for a
+bounded time:
+
+```sh
+go test -fuzz=FuzzParseNumber -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzParseDateValue -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzLoadSchema -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzCheckFile -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzProfileFile -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzCompareFiles -fuzztime=30s ./internal/labcheck
+```
+
+Failing inputs are written under `internal/labcheck/testdata/fuzz` and are
+replayed by `go test ./...`; commit them as seeds together with a regression
+test. CI only runs the seed corpus, never an open-ended fuzz session.
+
 ## Install
 
 Download a binary from the releases page, or build from source:
