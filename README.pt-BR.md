@@ -257,6 +257,18 @@ CI roda `go vet ./...` e `go test ./...` em Linux, Windows e macOS com a versão
 mínima suportada do Go e com a versão estável atual; o `gofmt` é verificado
 uma vez no Linux.
 
+A CI também roda `go test -race ./...` no Linux a cada push e pull request, em
+um job separado da matriz de sistemas operacionais. O detector de races precisa
+de cgo, então rodá-lo localmente exige um compilador C: `gcc` ou `clang` no
+Linux e no macOS, e no Windows `CGO_ENABLED=1` com um compilador compatível
+com cgo, como o gcc do MinGW-w64, no `PATH`. Por exemplo:
+
+```sh
+CGO_ENABLED=1 go test -race ./...
+```
+
+No PowerShell, defina `$env:CGO_ENABLED = "1"` antes de rodar o comando.
+
 `go test ./...` roda os testes unitários e o corpus semente de cada alvo de
 fuzz, incluindo entradas brasileiras com ponto e vírgula, vírgula decimal,
 separador de milhar, UTF-8 acentuado, BOM, campos entre aspas, UTF-8 inválido e

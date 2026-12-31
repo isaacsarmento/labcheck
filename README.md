@@ -245,6 +245,18 @@ runs `go vet ./...` and `go test ./...` on Linux, Windows and macOS with both
 the minimum supported Go version and the current stable release; `gofmt` is
 checked once on Linux.
 
+CI also runs `go test -race ./...` on Linux for every push and pull request,
+in a job separate from the OS matrix. The race detector needs cgo, so running
+it locally requires a C compiler: `gcc` or `clang` on Linux and macOS, and on
+Windows `CGO_ENABLED=1` with a cgo-compatible compiler such as MinGW-w64 gcc
+on `PATH`. For example:
+
+```sh
+CGO_ENABLED=1 go test -race ./...
+```
+
+In PowerShell, set `$env:CGO_ENABLED = "1"` before running the command.
+
 `go test ./...` runs the unit tests and the seed corpus of every fuzz target,
 including Brazilian CSV inputs with semicolon delimiters, decimal commas,
 thousands separators, accented UTF-8, BOM, quoted fields, invalid UTF-8 and
