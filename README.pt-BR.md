@@ -250,6 +250,30 @@ quando um grupo minoritário está pelo menos 100x distante do grupo dominante,
 por exemplo miligramas misturados numa coluna de gramas. É sempre um aviso;
 use `--strict` se avisos devem fazer uma execução de CI falhar.
 
+## Testes e fuzzing
+
+`go test ./...` roda os testes unitários e o corpus semente de cada alvo de
+fuzz, incluindo entradas brasileiras com ponto e vírgula, vírgula decimal,
+separador de milhar, UTF-8 acentuado, BOM, campos entre aspas, UTF-8 inválido e
+schemas JSON/YAML malformados.
+
+Os alvos de fuzz ficam em `internal/labcheck/fuzz_test.go`. Para rodar um deles
+por um tempo limitado:
+
+```sh
+go test -fuzz=FuzzParseNumber -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzParseDateValue -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzLoadSchema -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzCheckFile -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzProfileFile -fuzztime=30s ./internal/labcheck
+go test -fuzz=FuzzCompareFiles -fuzztime=30s ./internal/labcheck
+```
+
+Entradas que falham são gravadas em `internal/labcheck/testdata/fuzz` e são
+reproduzidas por `go test ./...`; faça commit delas como sementes junto com um
+teste de regressão. A CI roda apenas o corpus semente, nunca uma sessão de fuzz
+sem prazo.
+
 ## Instalação
 
 Baixe um binário na página de releases ou compile a partir do código-fonte:
