@@ -49,7 +49,11 @@ func isXLSXPath(path string) bool {
 }
 
 func readXLSX(path, sheet, decimal string) (*table, error) {
-	file, err := excelize.OpenFile(path)
+	return readXLSXWithOptions(path, sheet, decimal)
+}
+
+func readXLSXWithOptions(path, sheet, decimal string, opts ...excelize.Options) (*table, error) {
+	file, err := excelize.OpenFile(path, opts...)
 	if err != nil {
 		return nil, err
 	}
