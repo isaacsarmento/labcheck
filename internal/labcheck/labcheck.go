@@ -268,9 +268,14 @@ func (s *Schema) isMissing(value string) bool {
 // zero, then groups of exactly 3. An explicit decimal "." rejects commas, while
 // the default (empty) accepts both dot-decimal and comma-decimal values.
 func (s *Schema) parseNumber(value string) (float64, error) {
+	n, _, err := s.parseNumberAndLiteral(value)
+	return n, err
+}
+
+func (s *Schema) parseNumberAndLiteral(value string) (float64, string, error) {
 	v := strings.ReplaceAll(strings.TrimSpace(value), " ", "")
 	if v == "" {
-		return 0, fmt.Errorf("invalid number %q", value)
+		return 0, "", fmt.Errorf("invalid number %q", value)
 	}
 	var normalized string
 	var err error
@@ -279,20 +284,20 @@ func (s *Schema) parseNumber(value string) (float64, error) {
 		normalized, err = normalizeCommaDecimal(v)
 	case ".":
 		if strings.Contains(v, ",") {
-			return 0, fmt.Errorf("invalid number %q", value)
+			return 0, "", fmt.Errorf("invalid number %q", value)
 		}
 		normalized = v
 	default:
 		normalized, err = normalizeAutoDecimal(v)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("invalid number %q", value)
+		return 0, "", fmt.Errorf("invalid number %q", value)
 	}
 	n, err := strconv.ParseFloat(normalized, 64)
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0, fmt.Errorf("invalid number %q", value)
+		return 0, "", fmt.Errorf("invalid number %q", value)
 	}
-	return n, nil
+	return n, normalized, nil
 }
 
 func normalizeCommaDecimal(v string) (string, error) {
@@ -462,11 +467,18 @@ func ruleDateValue(value string, formats []string, typed *cellDate) (time.Time, 
 }
 
 func parseBool(value string) error {
+	_, err := parseBoolValue(value)
+	return err
+}
+
+func parseBoolValue(value string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "true", "false", "sim", "não", "nao", "1", "0", "yes", "no":
-		return nil
+	case "true", "sim", "1", "yes":
+		return true, nil
+	case "false", "não", "nao", "0", "no":
+		return false, nil
 	}
-	return fmt.Errorf("not a boolean")
+	return false, fmt.Errorf("not a boolean")
 }
 
 // CheckFile validates one CSV or XLSX file against the schema.
