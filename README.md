@@ -278,6 +278,17 @@ Failing inputs are written under `internal/labcheck/testdata/fuzz` and are
 replayed by `go test ./...`; commit them as seeds together with a regression
 test. CI only runs the seed corpus, never an open-ended fuzz session.
 
+### Coverage policy
+
+Test behavior that users rely on: Brazilian CSV parsing and XLSX dates,
+schema loading and validation, rule diagnostics with exact cell locations,
+profile and comparison results, report formats, and CLI exit codes and output
+failures. Use small, deterministic fixtures and test failures as well as success.
+
+CI logs per-package statement coverage with `go test -cover ./...`. Use the
+numbers to spot missing tests, not as a percentage gate. Small changes in
+coverage do not fail CI; behavior regressions do.
+
 ## Benchmarks
 
 Run the full suite locally to measure `check`, `profile`, and `compare`:

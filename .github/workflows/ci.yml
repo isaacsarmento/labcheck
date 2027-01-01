@@ -22,7 +22,8 @@ jobs:
         shell: bash
         run: test -z "$(gofmt -l cmd internal)"
       - run: go vet ./...
-      - run: go test ./...
+      - name: Run tests and report statement coverage
+        run: go test -cover ./...
 
   race:
     runs-on: ubuntu-latest
