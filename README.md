@@ -218,8 +218,8 @@ on the locale or display format of the machine that opens the file.
   never parsed, so day and month cannot be swapped. Invalid serials
   (negative values, serial 60 from 1900's nonexistent 29 February, or
   values past 9999-12-31) are reported as `invalid_date` with the stored
-  value. Allowed lists, patterns, unique checks and `compare` see the
-  canonical string.
+  value. Allowed lists, patterns, unique checks and `compare` reports use
+  the canonical string.
 - Text cells keep their stored text, and boolean cells become `true` or
   `false`. Formula cells use the cached result: numeric cached results
   follow the number and date rules, string cached results stay text, and a
@@ -255,10 +255,42 @@ REMOVED line 4 (sample_id=A-003)
   collection_date="2026-12-02", temperature_c="24,8", group="treatment"
 ```
 
+Choose how values are compared with `--compare-mode raw|normalized`:
+
+- **`raw` (default):** compares the exact strings returned by the reader,
+  trimming surrounding whitespace only when matching keys. For XLSX, this
+  still uses the reader's normalized strings, not Excel's display formatting.
+- **`normalized`:** compares values and matches keys by their declared types.
+  Numbers and integers use exact numeric equality under the schema's decimal
+  rules, without rounding large or high-precision values. Typed XLSX numbers
+  use their stored numeric text, with a dot decimal separator. Text dates use the
+  first matching schema format; typed XLSX dates use cell metadata. Booleans
+  use the same schema parser as `check`. Text and undeclared columns keep exact
+  string equality, including for keys. In any non-key column, values the
+  schema treats as missing (including `missing_values`) compare equal to one
+  another. Invalid typed values fall back to their exact reader strings;
+  an invalid typed key matches only identical fallback text.
+
+For example, with `delimiter: ";"`, `decimal: ","`, an `integer` key column
+`sample_id` and a `number` column `weight_g`, the rows `001;1.234,50` and
+`1;1234,5` match in normalized mode. In raw mode they appear as a removed
+row and an added row because the keys differ.
+
+```sh
+labcheck compare data_v1.csv data_v2.csv --schema schema.yaml --key sample_id --compare-mode normalized
+```
+
+Reports show the original input strings, not the normalized comparison keys
+or values. For typed XLSX numbers in declared numeric columns, `normalized`
+reports show the stored numeric text rather than a rounded display string.
+`compare` never corrects or rewrites either file.
+JSON reports have an optional `mode` field; the CLI includes it for both
+`raw` and `normalized`.
+
 Exit codes follow the `diff` convention: `0` when both files match, `1`
 when differences are found, `2` for usage, file, key or schema errors.
-Duplicate or missing keys stop the comparison instead of guessing which
-row is which.
+Missing keys and duplicate keys (including keys that become duplicates after
+normalization) stop the comparison instead of guessing which row is which.
 
 ## Checks
 
