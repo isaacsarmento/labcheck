@@ -4,7 +4,6 @@ package labcheck
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,11 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -232,115 +231,21 @@ func readTable(path, delimiter, decimal, sheet string) (*table, error) {
 }
 
 func readCSV(path, delimiter string) (*table, error) {
-	file, err := os.Open(path)
+	source, err := openCSVRows(path, delimiter)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer source.close()
 
-	raw, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-	if line := firstInvalidUTF8Line(raw); line > 0 {
-		return nil, fmt.Errorf("%s is not valid UTF-8 (first invalid byte on line %d); save it as \"CSV UTF-8\" and try again", path, line)
-	}
-	text := strings.TrimPrefix(string(raw), "\ufeff") // Excel BOM
-
-	reader := newCSVReader(text, sniffDelimiter(text, delimiter))
-
-	var records [][]string
-	var lines []int
-	for {
-		record, readErr := reader.Read()
-		if readErr == io.EOF {
-			break
+	t := &table{header: source.header}
+	for row, err := range source.rows {
+		if err != nil {
+			return nil, err
 		}
-		if readErr != nil {
-			return nil, fmt.Errorf("cannot parse CSV: %w", readErr)
-		}
-		line, _ := reader.FieldPos(0)
-		records = append(records, record)
-		lines = append(lines, line)
+		t.rows = append(t.rows, slices.Clone(row.values))
+		t.lines = append(t.lines, row.line)
 	}
-	if len(records) == 0 {
-		return nil, fmt.Errorf("file is empty")
-	}
-
-	header := make([]string, len(records[0]))
-	for i, name := range records[0] {
-		header[i] = strings.TrimSpace(name)
-	}
-	return &table{header: header, rows: records[1:], lines: lines[1:]}, nil
-}
-
-func firstInvalidUTF8Line(data []byte) int {
-	if utf8.Valid(data) {
-		return 0
-	}
-	line := 1
-	for i := 0; i < len(data); {
-		if data[i] == '\n' {
-			line++
-			i++
-			continue
-		}
-		if data[i] < utf8.RuneSelf {
-			i++
-			continue
-		}
-		r, size := utf8.DecodeRune(data[i:])
-		if r == utf8.RuneError && size == 1 {
-			return line
-		}
-		i += size
-	}
-	return 0
-}
-
-func newCSVReader(text string, delimiter rune) *csv.Reader {
-	reader := csv.NewReader(strings.NewReader(text))
-	reader.Comma = delimiter
-	reader.FieldsPerRecord = -1 // ragged rows are a finding, not a crash
-	reader.TrimLeadingSpace = true
-	return reader
-}
-
-func sniffDelimiter(text, configured string) rune {
-	switch configured {
-	case ",":
-		return ','
-	case ";":
-		return ';'
-	case "\t", "tab":
-		return '\t'
-	}
-	// Parse logical records so quoted delimiters and newlines stay inside fields.
-	// A candidate that never splits the header cannot win on consistency alone.
-	best, bestMatches, bestWidth := ',', 0, 1
-	for _, candidate := range []rune{',', ';', '\t'} {
-		reader := newCSVReader(text, candidate)
-		reader.ReuseRecord = true
-		header, err := reader.Read()
-		if err != nil || len(header) < 2 {
-			continue
-		}
-		width := len(header)
-		matches := 0
-		for i := 0; i < 10; i++ {
-			row, err := reader.Read()
-			if err != nil {
-				break
-			}
-			if len(row) == width {
-				matches++
-			}
-		}
-		if matches > bestMatches || (matches == bestMatches && width > bestWidth) {
-			best, bestMatches, bestWidth = candidate, matches, width
-		}
-	}
-	return best
+	return t, nil
 }
 
 func (s *Schema) isMissing(value string) bool {

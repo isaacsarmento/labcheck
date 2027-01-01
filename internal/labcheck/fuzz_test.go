@@ -2,6 +2,7 @@ package labcheck
 
 import (
 	"bytes"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -345,18 +346,21 @@ func FuzzFirstInvalidUTF8Line(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		line := firstInvalidUTF8Line(data)
+		line, err := invalidUTF8Line(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
 		if utf8.Valid(data) {
 			if line != 0 {
-				t.Fatalf("firstInvalidUTF8Line(%q) = %d for valid UTF-8", data, line)
+				t.Fatalf("invalidUTF8Line(%q) = %d for valid UTF-8", data, line)
 			}
 			return
 		}
 		if line < 1 || line > bytes.Count(data, []byte{'\n'})+1 {
-			t.Fatalf("firstInvalidUTF8Line(%q) = %d, outside 1..%d", data, line, bytes.Count(data, []byte{'\n'})+1)
+			t.Fatalf("invalidUTF8Line(%q) = %d, outside 1..%d", data, line, bytes.Count(data, []byte{'\n'})+1)
 		}
-		if again := firstInvalidUTF8Line(append([]byte(nil), data...)); again != line {
-			t.Fatalf("firstInvalidUTF8Line(%q) is not deterministic: %d vs %d", data, line, again)
+		if again, err := invalidUTF8Line(bytes.NewReader(data)); err != nil || again != line {
+			t.Fatalf("invalidUTF8Line(%q) is not deterministic: %d vs (%d, %v)", data, line, again, err)
 		}
 	})
 }
@@ -383,7 +387,8 @@ func FuzzSniffDelimiter(f *testing.F) {
 		f.Add(seed.text, seed.configured)
 	}
 	f.Fuzz(func(t *testing.T, text, configured string) {
-		got := sniffDelimiter(text, configured)
+		start := func() io.Reader { return strings.NewReader(text) }
+		got := sniffCSVDelimiter(start, configured)
 		switch configured {
 		case ",":
 			if got != ',' {
@@ -402,7 +407,7 @@ func FuzzSniffDelimiter(f *testing.F) {
 				t.Fatalf("sniffDelimiter(%q, %q) returned invalid delimiter %q", text, configured, got)
 			}
 		}
-		if again := sniffDelimiter(text, configured); again != got {
+		if again := sniffCSVDelimiter(start, configured); again != got {
 			t.Fatalf("sniffDelimiter(%q, %q) is not deterministic: %q vs %q", text, configured, got, again)
 		}
 	})

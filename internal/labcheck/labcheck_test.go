@@ -2,6 +2,7 @@ package labcheck
 
 import (
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -1158,7 +1159,8 @@ func TestSniffDelimiter(t *testing.T) {
 		{"literal tab", "a,b\nx,y\n", "\t", '\t'},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := sniffDelimiter(tc.text, tc.configured); got != tc.want {
+			start := func() io.Reader { return strings.NewReader(tc.text) }
+			if got := sniffCSVDelimiter(start, tc.configured); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
