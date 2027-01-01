@@ -2,6 +2,7 @@ package labcheck
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -51,105 +52,161 @@ func (c *Comparison) HasChanges() bool {
 // differences. When key is empty it is inferred from the schema: the single
 // unique column, otherwise the first composite unique key.
 func CompareFiles(oldPath, newPath string, schema *Schema, key []string, sheet string) (*Comparison, error) {
-	if sheet != "" && !isXLSXPath(oldPath) && !isXLSXPath(newPath) {
+	oldXLSX, newXLSX := isXLSXPath(oldPath), isXLSXPath(newPath)
+	if sheet != "" && !oldXLSX && !newXLSX {
 		return nil, fmt.Errorf("sheet selection is only supported for XLSX files")
 	}
-	oldTable, err := readCompareTable(oldPath, schema, sheet)
+
+	// Index old by default, but in mixed comparisons always stream the CSV.
+	indexNew := !oldXLSX && newXLSX
+	indexedPath, streamPath := oldPath, newPath
+	var stream *rowSource
+	var err error
+	if indexNew {
+		indexedPath, streamPath = newPath, oldPath
+		stream, err = openCSVRows(streamPath, schema.Delimiter)
+		if err != nil {
+			return nil, err
+		}
+		defer stream.close()
+	}
+	indexed, err := readCompareTable(indexedPath, schema, sheet)
 	if err != nil {
+		if indexNew {
+			return nil, drainCompareRows(stream, err)
+		}
 		return nil, err
 	}
-	newTable, err := readCompareTable(newPath, schema, sheet)
-	if err != nil {
-		return nil, err
-	}
-	keyColumns, err := resolveCompareKey(schema, key)
-	if err != nil {
-		return nil, err
-	}
-	oldIndex, err := indexCompareRows(oldTable, keyColumns, oldPath, schema)
-	if err != nil {
-		return nil, err
-	}
-	newIndex, err := indexCompareRows(newTable, keyColumns, newPath, schema)
-	if err != nil {
-		return nil, err
+	if !indexNew {
+		streamSheet := sheet
+		if !newXLSX {
+			streamSheet = ""
+		}
+		stream, err = openRowSource(streamPath, schema.Delimiter, schema.Decimal, streamSheet)
+		if err != nil {
+			return nil, err
+		}
+		defer stream.close()
 	}
 
+	keyColumns, err := resolveCompareKey(schema, key)
+	if err != nil {
+		return nil, drainCompareRows(stream, err)
+	}
+	index, err := indexCompareRows(indexed, keyColumns, indexedPath, schema)
+	if err != nil {
+		if !indexNew {
+			return nil, drainCompareRows(stream, err)
+		}
+		// The old CSV's parse and key errors both outrank the new XLSX's key error.
+		if oldErr := scanCompareRows(stream, keyColumns, streamPath, schema, nil); oldErr != nil {
+			return nil, oldErr
+		}
+		return nil, err
+	}
+	return compareIndexedRows(oldPath, newPath, schema, keyColumns, indexed, index, stream, indexNew)
+}
+
+// drainCompareRows preserves read error precedence without retaining rows.
+func drainCompareRows(source *rowSource, fallback error) error {
+	for _, err := range source.rows {
+		if err != nil {
+			return err
+		}
+	}
+	return fallback
+}
+
+func compareIndexedRows(oldPath, newPath string, schema *Schema, key []string, indexed *table, index map[string]int, stream *rowSource, indexNew bool) (*Comparison, error) {
+	oldHeader, newHeader := indexed.header, stream.header
+	streamPath := newPath
+	if indexNew {
+		oldHeader, newHeader = newHeader, oldHeader
+		streamPath = oldPath
+	}
 	cmp := &Comparison{
 		OldFile:        oldPath,
 		NewFile:        newPath,
-		Key:            keyColumns,
-		Columns:        unionColumns(oldTable.header, newTable.header),
-		AddedColumns:   columnsOnlyIn(newTable.header, oldTable.header),
-		RemovedColumns: columnsOnlyIn(oldTable.header, newTable.header),
-		OldRows:        len(oldTable.rows),
-		NewRows:        len(newTable.rows),
+		Key:            key,
+		Columns:        unionColumns(oldHeader, newHeader),
+		AddedColumns:   columnsOnlyIn(newHeader, oldHeader),
+		RemovedColumns: columnsOnlyIn(oldHeader, newHeader),
 		Added:          make([]RowDiff, 0),
 		Removed:        make([]RowDiff, 0),
 		Changed:        make([]ChangedRow, 0),
 	}
-
-	cell := func(t *table, row []string, column string) string {
-		idx, ok := columnIndex(t.header, column)
-		if !ok || idx >= len(row) {
-			return ""
-		}
-		return row[idx]
-	}
-	rowValues := func(t *table, row []string) map[string]string {
-		values := make(map[string]string, len(cmp.Columns))
-		for _, column := range cmp.Columns {
-			values[column] = cell(t, row, column)
-		}
-		return values
+	indexedOnly, streamOnly := &cmp.Removed, &cmp.Added
+	if indexNew {
+		indexedOnly, streamOnly = streamOnly, indexedOnly
 	}
 
-	for r, row := range oldTable.rows {
-		parts := rowKeyParts(oldTable, row, keyColumns)
-		joined := compositeKey(parts)
-		newRowIdx, ok := newIndex[joined]
+	matched := make([]bool, len(indexed.rows))
+	err := scanCompareRows(stream, key, streamPath, schema, func(row dataRow, joined string, parts []string) {
+		i, ok := index[joined]
 		if !ok {
-			cmp.Removed = append(cmp.Removed, RowDiff{
-				Line:   oldTable.lineAt(r),
-				Key:    keyMap(keyColumns, parts),
-				Values: rowValues(oldTable, row),
-			})
-			continue
+			*streamOnly = append(*streamOnly, compareRowDiff(cmp.Columns, stream.header, key, row))
+			return
 		}
-		newRow := newTable.rows[newRowIdx]
+		matched[i] = true
+		oldRow, newRow := dataRow{values: indexed.rows[i], line: indexed.lineAt(i)}, row
+		if indexNew {
+			oldRow, newRow = newRow, oldRow
+		}
 		var changes []CellChange
 		for _, column := range cmp.Columns {
-			oldValue := cell(oldTable, row, column)
-			newValue := cell(newTable, newRow, column)
+			oldValue := compareCell(oldHeader, oldRow.values, column)
+			newValue := compareCell(newHeader, newRow.values, column)
 			if oldValue != newValue {
 				changes = append(changes, CellChange{Column: column, Old: oldValue, New: newValue})
 			}
 		}
 		if len(changes) == 0 {
 			cmp.Unchanged++
-			continue
+			return
 		}
 		cmp.Changed = append(cmp.Changed, ChangedRow{
-			OldLine: oldTable.lineAt(r),
-			NewLine: newTable.lineAt(newRowIdx),
-			Key:     keyMap(keyColumns, parts),
+			OldLine: oldRow.line,
+			NewLine: newRow.line,
+			Key:     keyMap(key, parts),
 			Changes: changes,
 		})
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	for r, row := range newTable.rows {
-		parts := rowKeyParts(newTable, row, keyColumns)
-		joined := compositeKey(parts)
-		if _, ok := oldIndex[joined]; ok {
-			continue
+	for i, values := range indexed.rows {
+		if !matched[i] {
+			row := dataRow{values: values, line: indexed.lineAt(i)}
+			*indexedOnly = append(*indexedOnly, compareRowDiff(cmp.Columns, indexed.header, key, row))
 		}
-		cmp.Added = append(cmp.Added, RowDiff{
-			Line:   newTable.lineAt(r),
-			Key:    keyMap(keyColumns, parts),
-			Values: rowValues(newTable, row),
-		})
 	}
+	if !indexNew {
+		// Changes were collected in new-file order, but are reported in old-file order.
+		sort.Slice(cmp.Changed, func(i, j int) bool { return cmp.Changed[i].OldLine < cmp.Changed[j].OldLine })
+	}
+	cmp.OldRows = cmp.Unchanged + len(cmp.Changed) + len(cmp.Removed)
+	cmp.NewRows = cmp.Unchanged + len(cmp.Changed) + len(cmp.Added)
 	return cmp, nil
+}
+
+func compareCell(header, row []string, column string) string {
+	idx, ok := columnIndex(header, column)
+	if !ok || idx >= len(row) {
+		return ""
+	}
+	return row[idx]
+}
+
+func compareRowDiff(columns, header, key []string, row dataRow) RowDiff {
+	values := make(map[string]string, len(columns))
+	for _, column := range columns {
+		values[column] = compareCell(header, row.values, column)
+	}
+	keys := make(map[string]string, len(key))
+	for _, name := range key {
+		keys[name] = strings.TrimSpace(values[name])
+	}
+	return RowDiff{Line: row.line, Key: keys, Values: values}
 }
 
 func readCompareTable(path string, schema *Schema, sheet string) (*table, error) {
@@ -188,46 +245,81 @@ func resolveCompareKey(schema *Schema, explicit []string) ([]string, error) {
 }
 
 func indexCompareRows(t *table, key []string, path string, schema *Schema) (map[string]int, error) {
-	positions := make(map[string]int, len(key))
-	for _, name := range key {
-		idx, ok := columnIndex(t.header, name)
-		if !ok {
-			return nil, fmt.Errorf("%s: key column %q is not in the file", path, name)
-		}
-		positions[name] = idx
+	positions, err := compareKeyPositions(t.header, key, path)
+	if err != nil {
+		return nil, err
 	}
-	lines := make(map[string]int, len(t.rows))
 	index := make(map[string]int, len(t.rows))
+	parts := make([]string, len(key))
 	for r, row := range t.rows {
 		line := t.lineAt(r)
-		parts := make([]string, len(key))
-		for k, name := range key {
-			idx := positions[name]
-			if idx >= len(row) || schema.isMissing(row[idx]) {
-				return nil, fmt.Errorf("%s: line %d has a missing key value in column %q", path, line, name)
-			}
-			parts[k] = strings.TrimSpace(row[idx])
+		joined, err := compareRowKey(row, line, key, positions, parts, path, schema)
+		if err != nil {
+			return nil, err
 		}
-		joined := compositeKey(parts)
-		if first, dup := lines[joined]; dup {
-			return nil, fmt.Errorf("%s: key %s appears more than once (lines %d and %d)",
-				path, formatKeyParts(key, parts), first, line)
+		if first, dup := index[joined]; dup {
+			return nil, duplicateCompareKey(path, key, parts, t.lineAt(first), line)
 		}
-		lines[joined] = line
 		index[joined] = r
 	}
 	return index, nil
 }
 
-func rowKeyParts(t *table, row []string, key []string) []string {
+// scanCompareRows lends visit the row and key-part slices only for the call.
+func scanCompareRows(source *rowSource, key []string, path string, schema *Schema, visit func(dataRow, string, []string)) error {
+	positions, keyErr := compareKeyPositions(source.header, key, path)
 	parts := make([]string, len(key))
-	for i, name := range key {
-		idx, ok := columnIndex(t.header, name)
-		if ok && idx < len(row) {
-			parts[i] = strings.TrimSpace(row[idx])
+	seen := make(map[string]int)
+	for row, err := range source.rows {
+		if err != nil {
+			return err
+		}
+		// A later parse error outranks the first key error.
+		if keyErr != nil {
+			continue
+		}
+		var joined string
+		joined, keyErr = compareRowKey(row.values, row.line, key, positions, parts, path, schema)
+		if keyErr != nil {
+			continue
+		}
+		if first, dup := seen[joined]; dup {
+			keyErr = duplicateCompareKey(path, key, parts, first, row.line)
+			continue
+		}
+		seen[joined] = row.line
+		if visit != nil {
+			visit(row, joined, parts)
 		}
 	}
-	return parts
+	return keyErr
+}
+
+func compareKeyPositions(header, key []string, path string) ([]int, error) {
+	positions := make([]int, len(key))
+	for k, name := range key {
+		idx, ok := columnIndex(header, name)
+		if !ok {
+			return nil, fmt.Errorf("%s: key column %q is not in the file", path, name)
+		}
+		positions[k] = idx
+	}
+	return positions, nil
+}
+
+func compareRowKey(row []string, line int, key []string, positions []int, parts []string, path string, schema *Schema) (string, error) {
+	for k, idx := range positions {
+		if idx >= len(row) || schema.isMissing(row[idx]) {
+			return "", fmt.Errorf("%s: line %d has a missing key value in column %q", path, line, key[k])
+		}
+		parts[k] = strings.TrimSpace(row[idx])
+	}
+	return compositeKey(parts), nil
+}
+
+func duplicateCompareKey(path string, key, parts []string, first, line int) error {
+	return fmt.Errorf("%s: key %s appears more than once (lines %d and %d)",
+		path, formatKeyParts(key, parts), first, line)
 }
 
 func keyMap(key, parts []string) map[string]string {

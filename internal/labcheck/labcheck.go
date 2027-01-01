@@ -4,7 +4,6 @@ package labcheck
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,11 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -232,115 +231,21 @@ func readTable(path, delimiter, decimal, sheet string) (*table, error) {
 }
 
 func readCSV(path, delimiter string) (*table, error) {
-	file, err := os.Open(path)
+	source, err := openCSVRows(path, delimiter)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer source.close()
 
-	raw, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-	if line := firstInvalidUTF8Line(raw); line > 0 {
-		return nil, fmt.Errorf("%s is not valid UTF-8 (first invalid byte on line %d); save it as \"CSV UTF-8\" and try again", path, line)
-	}
-	text := strings.TrimPrefix(string(raw), "\ufeff") // Excel BOM
-
-	reader := newCSVReader(text, sniffDelimiter(text, delimiter))
-
-	var records [][]string
-	var lines []int
-	for {
-		record, readErr := reader.Read()
-		if readErr == io.EOF {
-			break
+	t := &table{header: source.header}
+	for row, err := range source.rows {
+		if err != nil {
+			return nil, err
 		}
-		if readErr != nil {
-			return nil, fmt.Errorf("cannot parse CSV: %w", readErr)
-		}
-		line, _ := reader.FieldPos(0)
-		records = append(records, record)
-		lines = append(lines, line)
+		t.rows = append(t.rows, slices.Clone(row.values))
+		t.lines = append(t.lines, row.line)
 	}
-	if len(records) == 0 {
-		return nil, fmt.Errorf("file is empty")
-	}
-
-	header := make([]string, len(records[0]))
-	for i, name := range records[0] {
-		header[i] = strings.TrimSpace(name)
-	}
-	return &table{header: header, rows: records[1:], lines: lines[1:]}, nil
-}
-
-func firstInvalidUTF8Line(data []byte) int {
-	if utf8.Valid(data) {
-		return 0
-	}
-	line := 1
-	for i := 0; i < len(data); {
-		if data[i] == '\n' {
-			line++
-			i++
-			continue
-		}
-		if data[i] < utf8.RuneSelf {
-			i++
-			continue
-		}
-		r, size := utf8.DecodeRune(data[i:])
-		if r == utf8.RuneError && size == 1 {
-			return line
-		}
-		i += size
-	}
-	return 0
-}
-
-func newCSVReader(text string, delimiter rune) *csv.Reader {
-	reader := csv.NewReader(strings.NewReader(text))
-	reader.Comma = delimiter
-	reader.FieldsPerRecord = -1 // ragged rows are a finding, not a crash
-	reader.TrimLeadingSpace = true
-	return reader
-}
-
-func sniffDelimiter(text, configured string) rune {
-	switch configured {
-	case ",":
-		return ','
-	case ";":
-		return ';'
-	case "\t", "tab":
-		return '\t'
-	}
-	// Parse logical records so quoted delimiters and newlines stay inside fields.
-	// A candidate that never splits the header cannot win on consistency alone.
-	best, bestMatches, bestWidth := ',', 0, 1
-	for _, candidate := range []rune{',', ';', '\t'} {
-		reader := newCSVReader(text, candidate)
-		reader.ReuseRecord = true
-		header, err := reader.Read()
-		if err != nil || len(header) < 2 {
-			continue
-		}
-		width := len(header)
-		matches := 0
-		for i := 0; i < 10; i++ {
-			row, err := reader.Read()
-			if err != nil {
-				break
-			}
-			if len(row) == width {
-				matches++
-			}
-		}
-		if matches > bestMatches || (matches == bestMatches && width > bestWidth) {
-			best, bestMatches, bestWidth = candidate, matches, width
-		}
-	}
-	return best
+	return t, nil
 }
 
 func (s *Schema) isMissing(value string) bool {
@@ -571,12 +476,13 @@ func CheckFile(path string, schema *Schema) (*Result, error) {
 
 // CheckFileSheet validates a file and selects an XLSX sheet when given.
 func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) {
-	t, err := readTable(path, schema.Delimiter, schema.Decimal, sheet)
+	source, err := openRowSource(path, schema.Delimiter, schema.Decimal, sheet)
 	if err != nil {
 		return nil, err
 	}
+	defer source.close()
 
-	result := &Result{File: path, Rows: len(t.rows), Columns: len(t.header)}
+	result := &Result{File: path, Columns: len(source.header)}
 	add := func(severity, rule string, line int, column, value, message string) {
 		result.Issues = append(result.Issues, Issue{
 			Severity: severity, Rule: rule, Line: line,
@@ -585,8 +491,8 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 	}
 
 	// Header checks: duplicates, missing and unexpected columns.
-	index := make(map[string]int, len(t.header))
-	for i, name := range t.header {
+	index := make(map[string]int, len(source.header))
+	for i, name := range source.header {
 		if _, seen := index[name]; seen {
 			add("error", "duplicate_header", 1, name, "", "column appears more than once in the header")
 		}
@@ -601,7 +507,7 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 			add("error", "missing_column", 1, col.Name, "", "column declared in the schema is not in the file")
 		}
 	}
-	for _, name := range t.header {
+	for _, name := range source.header {
 		if !inSchema[name] {
 			add("warning", "unexpected_column", 1, name, "", "column is not declared in the schema")
 		}
@@ -621,12 +527,16 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 	}
 	seenRows := make(map[string]int)
 
-	for r, row := range t.rows {
-		line := t.lineAt(r)
+	for record, err := range source.rows {
+		if err != nil {
+			return nil, err
+		}
+		result.Rows++
+		row, line := record.values, record.line
 
-		if len(row) != len(t.header) {
+		if len(row) != len(source.header) {
 			add("error", "ragged_row", line, "", "",
-				fmt.Sprintf("row has %d fields, header has %d", len(row), len(t.header)))
+				fmt.Sprintf("row has %d fields, header has %d", len(row), len(source.header)))
 		}
 
 		rowKey := compositeKey(row)
@@ -683,7 +593,7 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 				}
 				numeric[col.Name] = append(numeric[col.Name], point{line: line, value: n, raw: raw})
 			case "date":
-				if _, typed := t.dateAt(r, index[col.Name]); !typed {
+				if _, typed := record.dateAt(index[col.Name]); !typed {
 					if err := parseDate(value, col.Formats); err != nil {
 						add("error", "invalid_date", line, col.Name, raw,
 							"value does not match the expected date format")
@@ -750,10 +660,10 @@ func CheckFileSheet(path string, schema *Schema, sheet string) (*Result, error) 
 				continue
 			}
 			var leftDate, rightDate *cellDate
-			if d, ok := t.dateAt(r, index[rule.Left]); ok {
+			if d, ok := record.dateAt(index[rule.Left]); ok {
 				leftDate = &d
 			}
-			if d, ok := t.dateAt(r, index[rule.Right]); ok {
+			if d, ok := record.dateAt(index[rule.Right]); ok {
 				rightDate = &d
 			}
 			cmp, valid := compareRuleValues(schema, columnsByName[rule.Left], columnsByName[rule.Right], leftValue, rightValue, leftDate, rightDate)

@@ -330,6 +330,29 @@ O perfil de memória cobre todo o processo de teste, incluindo a preparação
 dos dados; ao contrário de `B/op`, `alloc_space` não se limita ao trecho
 cronometrado. Ao terminar, remova os arquivos `compare.mem` e `compare.test`.
 
+### Uso de memória com arquivos grandes
+
+O CSV é lido em blocos de tamanho fixo para validar UTF-8 e, depois, processado
+registro a registro. A primeira leitura preserva a prioridade dos erros de
+codificação e a linha física dos bytes inválidos. A detecção de delimitador
+continua usando até dez registros de dados por candidato. A memória pode
+crescer com o maior registro e com o estado de cada comando:
+
+- `check` guarda chaves para detectar duplicatas, pontos numéricos (com o texto
+  original e a linha) para verificar outliers e unidades, e as ocorrências
+  relatadas.
+- `profile` calcula as estatísticas numéricas durante a leitura. Mantém mapas de
+  frequência por coluna para informar quantos valores são distintos e quais
+  são os mais comuns.
+- `compare` mantém uma tabela inteira e lê a outra registro a registro quando
+  pelo menos uma entrada é CSV. Os índices, as chaves já vistas e as diferenças
+  relatadas ainda crescem com os dados. As seções preservam a ordem das linhas.
+- As planilhas XLSX ainda são carregadas inteiras pelo excelize. Ao comparar dois
+  XLSX, ambas ficam na memória; a leitura incremental de CSV não muda esse limite.
+
+Use os mesmos casos e opções de benchmark antes e depois de mudanças. `B/op`
+e `pprof -alloc_space` medem o volume de alocações, não o pico de memória residente.
+
 ## Instalação
 
 Baixe um binário na página de releases ou compile a partir do código-fonte
