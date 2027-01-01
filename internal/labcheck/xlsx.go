@@ -53,6 +53,10 @@ func readXLSX(path, sheet, decimal string) (*table, error) {
 }
 
 func readXLSXWithOptions(path, sheet, decimal string, opts ...excelize.Options) (*table, error) {
+	return readXLSXTable(path, sheet, decimal, false, opts...)
+}
+
+func readXLSXTable(path, sheet, decimal string, retainNumbers bool, opts ...excelize.Options) (*table, error) {
 	file, err := excelize.OpenFile(path, opts...)
 	if err != nil {
 		return nil, err
@@ -87,16 +91,27 @@ func readXLSXWithOptions(path, sheet, decimal string, opts ...excelize.Options) 
 
 	styles := &xlsxStyleCache{file: file, cache: make(map[int]xlsxFormatKind)}
 	dates := make(map[cellPos]cellDate)
+	var numbers map[cellPos]string
+	if retainNumbers {
+		numbers = make(map[cellPos]string)
+	}
 	for r := range records {
 		for c := range records[r] {
 			axis, err := excelize.CoordinatesToCellName(c+1, r+1)
 			if err != nil {
 				continue
 			}
-			value, date, isDate := normalizeXLSXCell(file, name, axis, records[r][c], decimal, date1904, styles)
+			raw := records[r][c]
+			value, date, isDate, isNumber := normalizeXLSXCell(file, name, axis, raw, decimal, date1904, styles)
 			records[r][c] = value
-			if isDate && r > 0 {
-				dates[cellPos{row: r - 1, col: c}] = date
+			if r == 0 {
+				continue
+			}
+			pos := cellPos{row: r - 1, col: c}
+			if isDate {
+				dates[pos] = date
+			} else if isNumber && retainNumbers {
+				numbers[pos] = raw
 			}
 		}
 	}
@@ -124,46 +139,46 @@ func readXLSXWithOptions(path, sheet, decimal string, opts ...excelize.Options) 
 		rows = append(rows, record)
 		lines = append(lines, i+2)
 	}
-	return &table{header: header, rows: rows, lines: lines, dates: dates}, nil
+	return &table{header: header, rows: rows, lines: lines, dates: dates, numbers: numbers}, nil
 }
 
-func normalizeXLSXCell(file *excelize.File, sheet, axis, raw, decimal string, date1904 bool, styles *xlsxStyleCache) (string, cellDate, bool) {
+func normalizeXLSXCell(file *excelize.File, sheet, axis, raw, decimal string, date1904 bool, styles *xlsxStyleCache) (text string, date cellDate, isDate, isNumber bool) {
 	if raw == "" {
-		return raw, cellDate{}, false
+		return raw, cellDate{}, false, false
 	}
 	cellType, err := file.GetCellType(sheet, axis)
 	if err != nil {
-		return raw, cellDate{}, false
+		return raw, cellDate{}, false, false
 	}
 	switch cellType {
 	case excelize.CellTypeSharedString, excelize.CellTypeInlineString, excelize.CellTypeFormula:
-		return raw, cellDate{}, false
+		return raw, cellDate{}, false, false
 	case excelize.CellTypeBool:
-		return normalizeXLSXBool(raw), cellDate{}, false
+		return normalizeXLSXBool(raw), cellDate{}, false, false
 	case excelize.CellTypeError:
-		return raw, cellDate{}, false
+		return raw, cellDate{}, false, false
 	case excelize.CellTypeDate:
 		date, ok := parseXLSXISODate(raw)
 		if !ok {
-			return raw, cellDate{}, false
+			return raw, cellDate{}, false, false
 		}
-		return date.String(), date, true
+		return date.String(), date, true, false
 	case excelize.CellTypeNumber, excelize.CellTypeUnset:
 	default:
-		return raw, cellDate{}, false
+		return raw, cellDate{}, false, false
 	}
 
 	number, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
 	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
-		return raw, cellDate{}, false
+		return raw, cellDate{}, false, false
 	}
 	kind := styles.format(sheet, axis)
 	if kind.date {
 		if date, ok := excelSerialDate(number, date1904, kind.timeOnly); ok {
-			return date.String(), date, true
+			return date.String(), date, true, false
 		}
 	}
-	return formatXLSXNumber(number, decimal), cellDate{}, false
+	return formatXLSXNumber(number, decimal), cellDate{}, false, true
 }
 
 func normalizeXLSXBool(raw string) string {

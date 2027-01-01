@@ -226,8 +226,9 @@ arquivo.
   (`12-01-26`, `12/01/2026`) nunca é interpretado, então dia e mês não
   podem ser trocados. Seriais inválidos (valores negativos, o serial 60 do
   29 de fevereiro inexistente de 1900 ou valores depois de 9999-12-31) são
-  reportados como `invalid_date` com o valor armazenado. Listas
-  permitidas, padrões, chaves únicas e `compare` veem a string canônica.
+  reportados como `invalid_date` com o valor armazenado. Listas permitidas,
+  padrões, verificações de unicidade e relatórios de `compare` usam a string
+  canônica.
 - Células de texto mantêm o texto armazenado e células booleanas viram
   `true` ou `false`. Células de fórmula usam o resultado em cache:
   resultados numéricos seguem as regras de número e data, resultados de
@@ -265,10 +266,48 @@ REMOVED line 4 (sample_id=A-003)
   collection_date="2026-12-02", temperature_c="24,8", group="treatment"
 ```
 
+Escolha como os valores são comparados com `--compare-mode raw|normalized`:
+
+- **`raw` (padrão):** compara exatamente as strings retornadas pelo leitor e
+  ignora os espaços em branco nas pontas apenas ao associar chaves. Para XLSX,
+  continua usando as strings normalizadas pelo leitor, não a formatação
+  exibida pelo Excel.
+- **`normalized`:** compara valores e associa chaves pelos tipos declarados.
+  Números e inteiros são comparados pelo valor exato conforme as regras
+  decimais do schema, sem arredondar valores grandes ou de alta precisão.
+  Números tipados no XLSX usam o texto numérico armazenado, com ponto decimal.
+  Datas em texto usam o primeiro formato do schema que corresponder; datas
+  tipadas no XLSX usam os metadados da célula. Booleanos seguem as mesmas
+  regras de interpretação usadas por `check`. Em colunas de texto ou não
+  declaradas, as strings precisam ser idênticas, inclusive nas chaves. Em
+  qualquer coluna que não faça parte da chave, os valores que o schema
+  considera ausentes (incluindo `missing_values`) são equivalentes entre si.
+  Valores inválidos para o tipo são comparados pelas strings exatas do leitor;
+  uma chave tipada inválida só corresponde a outra chave tipada inválida com
+  o mesmo texto.
+
+Por exemplo, com `delimiter: ";"`, `decimal: ","`, uma chave `sample_id` do
+tipo `integer` e uma coluna `weight_g` do tipo `number`, as linhas
+`001;1.234,50` e `1;1234,5` são equivalentes no modo `normalized`. No modo
+`raw`, aparecem como uma linha removida e outra adicionada, pois as chaves
+são diferentes.
+
+```sh
+labcheck compare data_v1.csv data_v2.csv --schema schema.yaml --key sample_id --compare-mode normalized
+```
+
+Os relatórios mostram as strings originais, não as chaves ou os valores
+normalizados. Para números tipados no XLSX em colunas declaradas como numéricas,
+os relatórios do modo `normalized` mostram o texto numérico armazenado em vez
+de uma representação arredondada. `compare` nunca corrige nem reescreve os
+arquivos. Os relatórios JSON têm um campo opcional `mode`, que a
+CLI inclui tanto para `raw` quanto para `normalized`.
+
 Os códigos de saída seguem a convenção do `diff`: `0` quando os dois arquivos
 batem, `1` quando há diferenças, `2` para erros de uso, arquivo, chave ou
-schema. Chaves duplicadas ou ausentes interrompem a comparação em vez de
-adivinhar qual linha é qual.
+schema. Chaves ausentes ou duplicadas (inclusive as que se tornam duplicadas
+depois da normalização) interrompem a comparação em vez de adivinhar qual
+linha é qual.
 
 ## Verificações
 
