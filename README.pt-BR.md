@@ -291,6 +291,32 @@ reproduzidas por `go test ./...`; faça commit delas como sementes junto com um
 teste de regressão. A CI roda apenas o corpus semente, nunca uma sessão de fuzz
 sem prazo.
 
+## Benchmarks
+
+Rode a suíte completa localmente para medir `check`, `profile` e `compare`:
+
+```sh
+go test -bench=. -benchmem ./internal/labcheck
+```
+
+Os benchmarks geram arquivos sintéticos CSV e XLSX com semente fixa em
+pastas temporárias, fora do trecho cronometrado. A suíte completa inclui CSVs
+de até um milhão de linhas e mostra `ns/op`, `B/op` e `allocs/op`; ela não é
+uma verificação obrigatória de CI. Para comparar antes e depois, use a mesma
+versão do Go, a mesma máquina e as mesmas opções. Para rodar um único caso,
+use um filtro como `-bench='^BenchmarkCheckCSV$/^100k$/^clean_narrow$'`.
+
+Para capturar e inspecionar as alocações de um benchmark de comparação:
+
+```sh
+go test -run='^$' -bench='^BenchmarkCompareCSV$/^100k$/^few_changes$' -memprofile=compare.mem -o compare.test ./internal/labcheck
+go tool pprof -top -alloc_space compare.test compare.mem
+```
+
+O perfil de memória cobre todo o processo de teste, incluindo a preparação
+dos dados; ao contrário de `B/op`, `alloc_space` não se limita ao trecho
+cronometrado. Ao terminar, remova os arquivos `compare.mem` e `compare.test`.
+
 ## Instalação
 
 Baixe um binário na página de releases ou compile a partir do código-fonte

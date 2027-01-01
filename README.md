@@ -278,6 +278,31 @@ Failing inputs are written under `internal/labcheck/testdata/fuzz` and are
 replayed by `go test ./...`; commit them as seeds together with a regression
 test. CI only runs the seed corpus, never an open-ended fuzz session.
 
+## Benchmarks
+
+Run the full suite locally to measure `check`, `profile`, and `compare`:
+
+```sh
+go test -bench=. -benchmem ./internal/labcheck
+```
+
+The benchmarks generate fixed-seed synthetic CSV and XLSX inputs in temporary
+folders outside the timed section. The full suite includes CSV cases up to one
+million rows and reports `ns/op`, `B/op`, and `allocs/op`; it is not a CI gate.
+For before/after comparisons, keep the same Go version, machine, and benchmark
+flags. To run just one case, use a filter such as `-bench='^BenchmarkCheckCSV$/^100k$/^clean_narrow$'`.
+
+To capture and inspect allocation data for a comparison benchmark:
+
+```sh
+go test -run='^$' -bench='^BenchmarkCompareCSV$/^100k$/^few_changes$' -memprofile=compare.mem -o compare.test ./internal/labcheck
+go tool pprof -top -alloc_space compare.test compare.mem
+```
+
+The memory profile covers the whole test process, including fixture setup;
+unlike `B/op`, `alloc_space` isn't limited to the timed section. Remove the
+local `compare.mem` and `compare.test` artifacts when finished.
+
 ## Install
 
 Download a binary from the releases page, or build from source with Go
