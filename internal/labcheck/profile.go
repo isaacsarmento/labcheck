@@ -9,10 +9,11 @@ import (
 // Profile is the zero-config first look at a file. It also suggests a
 // schema the user can save, edit and then enforce with `labcheck check`.
 type Profile struct {
-	File    string          `json:"file"`
-	Rows    int             `json:"rows"`
-	Columns []ColumnProfile `json:"columns"`
-	Schema  *Schema         `json:"suggested_schema"`
+	File        string              `json:"file"`
+	Rows        int                 `json:"rows"`
+	Columns     []ColumnProfile     `json:"columns"`
+	Schema      *Schema             `json:"suggested_schema"`
+	Suggestions *ProfileSuggestions `json:"schema_suggestions,omitempty"`
 }
 
 type ColumnProfile struct {
@@ -63,19 +64,14 @@ func ProfileFileSheet(path, sheet string) (*Profile, error) {
 		}
 	}
 
-	suggested := &Schema{}
+	profile.Schema = &Schema{}
+	profile.Suggestions = newProfileSuggestions(profile.Rows)
 	for c, name := range source.header {
 		cp := stats[c].profile(name, profile.Rows)
 		profile.Columns = append(profile.Columns, cp)
-		seen := stats[c].seen
-		suggested.Columns = append(suggested.Columns, Column{
-			Name:     name,
-			Type:     cp.Type,
-			Required: cp.Missing == 0,
-			Unique:   seen > 0 && cp.Unique == seen,
-		})
+		column := profile.Suggestions.suggestColumn(cp, stats[c].seen)
+		profile.Schema.Columns = append(profile.Schema.Columns, column)
 	}
-	profile.Schema = suggested
 	return profile, nil
 }
 
