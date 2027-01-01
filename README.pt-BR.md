@@ -291,6 +291,19 @@ reproduzidas por `go test ./...`; faça commit delas como sementes junto com um
 teste de regressão. A CI roda apenas o corpus semente, nunca uma sessão de fuzz
 sem prazo.
 
+### Política de cobertura
+
+Teste os comportamentos dos quais os usuários dependem: leitura de CSVs
+brasileiros e datas em XLSX, carregamento e validação de schemas, diagnósticos
+com a localização exata das células, resultados de perfil e comparação,
+formatos de relatório, códigos de saída e falhas de gravação na CLI. Use dados
+de teste pequenos e determinísticos e verifique tanto erros quanto sucessos.
+
+A CI registra a cobertura de instruções por pacote com `go test -cover ./...`.
+Use os números para identificar testes que faltam, não como percentual mínimo.
+Pequenas variações na cobertura não fazem a CI falhar; regressões de
+comportamento, sim.
+
 ## Benchmarks
 
 Rode a suíte completa localmente para medir `check`, `profile` e `compare`:
