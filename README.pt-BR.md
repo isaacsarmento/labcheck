@@ -236,9 +236,49 @@ arquivo.
   Células de erro mantêm o código armazenado (como `#DIV/0!`) e falham nas
   verificações de número e data.
 
-Rode `labcheck profile data.csv --format json` para gerar um schema
-sugerido a partir de um arquivo existente e depois edite para deixar só as
-regras que você quer.
+### Do perfil ao schema
+
+`profile` descreve o arquivo que lê: mostra observações como os tipos
+inferidos, os valores ausentes e as contagens de valores distintos. Pode
+sugerir regras com base nessas observações, mas só o schema que você revisa
+e passa para `check` define as regras do seu estudo.
+
+- `required` é sugerido quando o arquivo tem pelo menos uma linha de dados
+  e a coluna não tem valores ausentes. A evidência conta todas as linhas
+  de dados.
+- `unique` é sugerido quando a coluna tem pelo menos um valor presente
+  e todos os valores presentes são distintos. A evidência conta apenas
+  as linhas com valor presente nessa coluna.
+- Um arquivo que contém apenas o cabeçalho não gera sugestões de
+  `required` nem de `unique`.
+
+O relatório em texto mostra a evidência, a justificativa e a ressalva de cada
+sugestão. Interprete com cautela as sugestões de amostras muito pequenas: uma
+observação não permite ver repetição, e duas dão apenas um par para comparar.
+Mesmo amostras maiores não garantem que a coluna deva ser sempre preenchida
+ou que os valores futuros sejam distintos.
+
+O relatório de perfil em JSON pode incluir os metadados opcionais
+`schema_suggestions`, com `status: unconfirmed`, `sample_size` (o número de
+linhas de dados), `caveat` e `rules`. Cada entrada em `rules` tem `column`,
+`rule`, `sample_size` (o número de linhas contadas para aquela regra),
+`evidence`, `rationale` e `caveat`.
+
+Para usar o rascunho existente em `suggested_schema` como ponto de partida,
+salve o relatório de perfil:
+
+```sh
+labcheck profile data.csv --format json > profile.json
+```
+
+Extraia apenas o objeto em `suggested_schema` para `schema.json`, depois
+revise e edite o arquivo para manter só as regras do seu estudo. O relatório
+JSON que contém esse objeto não é um schema; não passe `profile.json` para
+`--schema`. Carregue o schema revisado com:
+
+```sh
+labcheck check data.csv --schema schema.json
+```
 
 ## Comparar duas versões
 

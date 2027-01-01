@@ -226,8 +226,46 @@ on the locale or display format of the machine that opens the file.
   formula without a cached result is empty. Error cells keep the stored
   error code (such as `#DIV/0!`) and fail number and date checks.
 
-Run `labcheck profile data.csv --format json` to get a suggested schema
-from an existing file, then edit it down to the rules you mean.
+### From a profile to a schema
+
+`profile` describes the file it reads: it reports observations such as
+inferred types, missing values and distinct-value counts. It can suggest
+candidate rules from those observations, but only a schema you review and
+pass to `check` defines the rules for your study.
+
+- `required` is suggested when the file has at least one data row and the
+  column has no missing values. Its evidence counts all data rows.
+- `unique` is suggested when the column has at least one nonmissing value
+  and all its nonmissing values are distinct. Its evidence counts only rows
+  with a nonmissing value in that column.
+- A file with only a header yields neither `required` nor `unique`
+  suggestions.
+
+The text report shows the evidence, rationale and caveat for each candidate.
+Treat suggestions from very small samples with caution: one observation
+cannot show repetition, and two give only one pair to compare. Even larger
+samples do not guarantee that a column must always be filled in or that
+future values will be distinct.
+
+The JSON profile report can include optional `schema_suggestions` metadata
+with `status: unconfirmed`, `sample_size` (the number of data rows), `caveat`
+and `rules`. Each entry in `rules` has `column`, `rule`, `sample_size` (the
+number of rows counted for that rule), `evidence`, `rationale` and `caveat`.
+
+To start from the existing `suggested_schema` draft, save the profile report:
+
+```sh
+labcheck profile data.csv --format json > profile.json
+```
+
+Extract only the object under `suggested_schema` into `schema.json`, then
+review and edit it to keep only the rules your study needs. The JSON report
+around that object is not a schema; do not pass `profile.json` to `--schema`.
+Load the reviewed schema with:
+
+```sh
+labcheck check data.csv --schema schema.json
+```
 
 ## Compare two versions
 
