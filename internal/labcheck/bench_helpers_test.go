@@ -519,20 +519,33 @@ func TestBenchmarkFixtures(t *testing.T) {
 		t.Errorf("high cardinality fixture has %d unique sample IDs, want 200", highProfile.Columns[0].Unique)
 	}
 
-	header, oldRows, newRows := benchCompareVersions(100, false)
-	oldPath, err := writeBenchCSV(t.TempDir(), "old.csv", header, oldRows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	newPath, err := writeBenchCSV(t.TempDir(), "new.csv", header, newRows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	comparison, err := CompareFiles(oldPath, newPath, benchCompareSchema(), nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !comparison.HasChanges() || len(comparison.Changed) == 0 || len(comparison.Added) == 0 || len(comparison.Removed) == 0 {
-		t.Fatalf("compare fixture has unexpected changes: %+v", comparison)
+	for _, tc := range []struct {
+		name     string
+		many     bool
+		changed  int
+		replaced int
+	}{
+		{name: "few_changes", changed: 1, replaced: 1},
+		{name: "many_changes", many: true, changed: 23, replaced: 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header, oldRows, newRows := benchCompareVersions(100, tc.many)
+			dir := t.TempDir()
+			oldPath, err := writeBenchCSV(dir, "old.csv", header, oldRows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newPath, err := writeBenchCSV(dir, "new.csv", header, newRows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			comparison, err := CompareFiles(oldPath, newPath, benchCompareSchema(), nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed, added, removed := len(comparison.Changed), len(comparison.Added), len(comparison.Removed); changed != tc.changed || added != tc.replaced || removed != tc.replaced {
+				t.Errorf("got %d changed, %d added, %d removed; want %d changed, %d added, %d removed", changed, added, removed, tc.changed, tc.replaced, tc.replaced)
+			}
+		})
 	}
 }
