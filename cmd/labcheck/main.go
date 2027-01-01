@@ -47,8 +47,12 @@ func usage() {
 Usage:
   labcheck profile <file.csv|file.xlsx> [--sheet <name>] [--format text|json]
   labcheck check <file.csv|file.xlsx> --schema <schema.json|schema.yaml> [--sheet <name>] [--format text|json|markdown|html] [--strict] [--out report.md]
-  labcheck compare <old> <new> --schema <schema.json|schema.yaml> [--key col1,col2] [--sheet <name>] [--format text|json|markdown] [--out diff.md]
+  labcheck compare <old> <new> --schema <schema.json|schema.yaml> [--key col1,col2] [--compare-mode raw|normalized] [--sheet <name>] [--format text|json|markdown] [--out diff.md]
   labcheck version
+
+Compare modes:
+  raw (default)  Compare original cell text; trim surrounding whitespace for key matching.
+  normalized     Compare values and match keys using schema types.
 
 Exit codes:
   0  no validation errors (no differences for compare)
@@ -109,6 +113,7 @@ func runCheck(args []string) int {
 func runCompare(args []string) int {
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	schemaPath := fs.String("schema", "", "path to the JSON or YAML schema")
+	compareMode := fs.String("compare-mode", string(labcheck.CompareRaw), "raw compares original cell text and trims surrounding whitespace for key matching; normalized compares values and matches keys using schema types")
 	format := fs.String("format", "text", "output format: text, json or markdown")
 	key := fs.String("key", "", "comma-separated key columns (default: inferred from the schema)")
 	out := fs.String("out", "", "write the report to this file instead of stdout")
@@ -117,8 +122,13 @@ func runCompare(args []string) int {
 	if err != nil {
 		return 2
 	}
+	mode, err := labcheck.ParseCompareMode(*compareMode)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "--compare-mode:", err)
+		return 2
+	}
 	if len(positional) != 2 || *schemaPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: labcheck compare <old> <new> --schema <schema.json|schema.yaml> [--key col1,col2] [--sheet <name>]")
+		fmt.Fprintln(os.Stderr, "usage: labcheck compare <old> <new> --schema <schema.json|schema.yaml> [--key col1,col2] [--compare-mode raw|normalized] [--sheet <name>]")
 		return 2
 	}
 
@@ -141,7 +151,7 @@ func runCompare(args []string) int {
 		}
 	}
 
-	comparison, err := labcheck.CompareFiles(positional[0], positional[1], schema, keyColumns, *sheet)
+	comparison, err := labcheck.CompareFilesWithMode(positional[0], positional[1], schema, keyColumns, *sheet, mode)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "compare:", err)
 		return 2
