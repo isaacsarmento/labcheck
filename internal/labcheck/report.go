@@ -339,6 +339,9 @@ func RenderProfile(p *Profile, format string) (string, error) {
 	case "text":
 		var b strings.Builder
 		fmt.Fprintf(&b, "labcheck profile: %s\n%d %s\n\n", p.File, p.Rows, plural(p.Rows, "row"))
+		if p.Suggestions != nil {
+			b.WriteString("Observed characteristics:\n")
+		}
 		for _, col := range p.Columns {
 			fmt.Fprintf(&b, "%s (%s): %d unique, %.1f%% missing",
 				col.Name, col.Type, col.Unique, col.MissingPct)
@@ -350,7 +353,22 @@ func RenderProfile(p *Profile, format string) (string, error) {
 			}
 			b.WriteString("\n")
 		}
-		b.WriteString("\nRun with --format json to get a suggested schema you can save and edit.\n")
+		if suggestions := p.Suggestions; suggestions != nil {
+			fmt.Fprintf(&b, "\nSuggested schema rules (%s):\n", suggestions.Status)
+			fmt.Fprintf(&b, "Sample size: %d %s\n", suggestions.SampleSize, plural(suggestions.SampleSize, "row"))
+			fmt.Fprintf(&b, "Caveat: %s\n", suggestions.Caveat)
+			if len(suggestions.Rules) == 0 {
+				b.WriteString("No rule suggestions.\n")
+			}
+			for _, rule := range suggestions.Rules {
+				fmt.Fprintf(&b, "- %q: %s\n", rule.Column, rule.Rule)
+				fmt.Fprintf(&b, "  Sample size: %d %s\n", rule.SampleSize, plural(rule.SampleSize, "row"))
+				fmt.Fprintf(&b, "  Evidence: %s\n  Rationale: %s\n  Caveat: %s\n", rule.Evidence, rule.Rationale, rule.Caveat)
+			}
+			b.WriteString("\nRun with --format json to get the suggested schema. Review it and decide which rules to keep before using it with labcheck check.\n")
+		} else {
+			b.WriteString("\nRun with --format json to get a suggested schema you can save and edit.\n")
+		}
 		return b.String(), nil
 	default:
 		return "", fmt.Errorf("unknown format %q, use text or json", format)
