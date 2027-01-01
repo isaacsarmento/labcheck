@@ -111,7 +111,7 @@ func TestCompareNormalizedTextAndInvalidKeysStayExact(t *testing.T) {
 }
 
 func TestCompareNormalizedXLSXUsesStoredNumberPrecision(t *testing.T) {
-	writeWorkbook := func(name string, value int64) string {
+	writeWorkbook := func(name string, value int64, dateStyle bool) string {
 		t.Helper()
 		path, workbook := newStyledXLSX(t, name)
 		setXLSXCell(t, workbook, "dados", "A1", "id", 0)
@@ -120,11 +120,19 @@ func TestCompareNormalizedXLSXUsesStoredNumberPrecision(t *testing.T) {
 		if err := workbook.SetCellInt("dados", "B2", value); err != nil {
 			t.Fatal(err)
 		}
+		if dateStyle {
+			style := newXLSXStyle(t, workbook, &excelize.Style{NumFmt: 14})
+			if err := workbook.SetCellStyle("dados", "B2", "B2", style); err != nil {
+				t.Fatal(err)
+			}
+		}
 		saveXLSX(t, path, workbook)
 		return path
 	}
-	old := writeWorkbook("old.xlsx", 9007199254740992)
-	new := writeWorkbook("new.xlsx", 9007199254740993)
+	old := writeWorkbook("old.xlsx", 9007199254740992, false)
+	// The new cell has a date style, but the serial is out of range, so it
+	// still needs to retain its stored number for the declared integer column.
+	new := writeWorkbook("new.xlsx", 9007199254740993, true)
 	csvPath := writeTemp(t, "reading.csv", "id;reading\nsample;9.007.199.254.740.993,0\n")
 	schema := &Schema{Delimiter: ";", Decimal: ",", Columns: []Column{
 		{Name: "id", Type: "string", Unique: true}, {Name: "reading", Type: "integer"},

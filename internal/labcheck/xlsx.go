@@ -177,7 +177,6 @@ func normalizeXLSXCell(file *excelize.File, sheet, axis, raw, decimal string, da
 		if date, ok := excelSerialDate(number, date1904, kind.timeOnly); ok {
 			return date.String(), date, true, false
 		}
-		return formatXLSXNumber(number, decimal), cellDate{}, false, false
 	}
 	return formatXLSXNumber(number, decimal), cellDate{}, false, true
 }
