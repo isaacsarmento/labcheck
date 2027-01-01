@@ -131,6 +131,22 @@ columns:
 `02/17/2026` (ordem errada) e `31/02/2026` (data inexistente) são reportados
 como `invalid_date`.
 
+Se `formats` for omitido ou estiver vazio (`[]`), o `labcheck` testa estes
+layouts padrão em ordem: `2006-01-02`, `02/01/2006`, `02/01/2006 15:04:05`,
+`2006-01-02 15:04:05` e, por fim, RFC 3339 (`2006-01-02T15:04:05Z07:00`). Uma
+lista não vazia substitui esses padrões. O primeiro layout que corresponde
+define a data usada nas regras entre colunas. Se você listar `02/01/2006` e
+`01/02/2006`, `01/02/2026` significa 1º de fevereiro quando o layout com dia
+primeiro vem antes, ou 2 de janeiro quando o layout com mês primeiro vem
+antes. Se souber a ordem da exportação, liste apenas o layout correspondente
+para datas separadas por barras.
+
+**Decisão de compatibilidade:** manter os layouts do Go como única sintaxe de
+`formats`. Símbolos como `YYYY-MM-DD` podem ser mais fáceis de ler, mas a
+tradução automática mudaria a interpretação de layouts do Go que já usam
+texto literal. Se houver uma segunda sintaxe no futuro, ela deverá ser
+ativada explicitamente, sem alterar os schemas existentes.
+
 ### Regras entre colunas
 
 Regras que comparam duas colunas ficam em `cross_field_rules`. As duas colunas

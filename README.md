@@ -129,6 +129,21 @@ columns:
 `02/17/2026` (wrong order), and `31/02/2026` (no such date) are reported as
 `invalid_date`.
 
+If `formats` is omitted or empty (`[]`), `labcheck` tries these defaults in
+order: `2006-01-02`, `02/01/2006`, `02/01/2006 15:04:05`,
+`2006-01-02 15:04:05`, then RFC 3339 (`2006-01-02T15:04:05Z07:00`). A nonempty
+list replaces these defaults. The first successful layout determines the date
+used for cross-field rules. If you list both `02/01/2006` and `01/02/2006`,
+`01/02/2026` means 1 February with the day-first layout first, or 2 January
+with the month-first layout first. If you know the export's order, list only
+that layout for slash-separated dates.
+
+**Compatibility decision:** keep Go layouts as the only syntax for `formats`.
+Human-friendly tokens like `YYYY-MM-DD` may be easier to read, but automatic
+translation would reinterpret existing literal Go layouts. If a second syntax
+is added later, it should be explicit and opt-in, leaving existing schemas
+unchanged.
+
 ### Cross-field rules
 
 Rules that compare two columns go in `cross_field_rules`. Both columns
