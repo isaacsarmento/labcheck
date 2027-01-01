@@ -95,6 +95,40 @@ unique_keys:
   - [sample_id, collection_date]
 ```
 
+### Date layouts in `formats`
+
+For text dates (including CSV and text cells in XLSX), write the reference
+moment **January 2, 2006 at 15:04:05** in the same order and with the same
+separators as your data. Go uses those reference digits as placeholders. For
+example, layout `02/01/2006` means day/month/year. In `formats`, write the Go
+layout, not `DD/MM/YYYY`: Go treats those letters as literal text, so they
+won't match a date such as `17/02/2026`.
+
+| Expected pattern | Go layout in `formats` | Example value |
+| --- | --- | --- |
+| YYYY-MM-DD | `2006-01-02` | `2026-02-17` |
+| DD/MM/YYYY | `02/01/2006` | `17/02/2026` |
+| MM/DD/YYYY | `01/02/2006` | `02/17/2026` |
+| YYYY-MM-DD HH:mm:ss | `2006-01-02 15:04:05` | `2026-02-17 14:30:05` |
+| DD/MM/YYYY HH:mm:ss | `02/01/2006 15:04:05` | `17/02/2026 14:30:05` |
+| D/M/YYYY (padding optional) | `2/1/2006` | `7/2/2026` |
+| RFC 3339 (with time zone) | `2006-01-02T15:04:05Z07:00` | `2026-02-17T14:30:05-03:00` |
+
+Use `01` (month) and `02` (day) for two-digit fields. Use `1` and `2` to
+also allow single digits. For a Brazilian lab export that always pads day and
+month, the date column could be:
+
+```yaml
+columns:
+  - name: collection_date
+    type: date
+    formats: ["02/01/2006"]
+```
+
+`17/02/2026` is valid with this schema. `7/2/2026` (missing padding),
+`02/17/2026` (wrong order), and `31/02/2026` (no such date) are reported as
+`invalid_date`.
+
 ### Cross-field rules
 
 Rules that compare two columns go in `cross_field_rules`. Both columns

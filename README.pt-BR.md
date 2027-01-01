@@ -97,6 +97,40 @@ unique_keys:
   - [sample_id, collection_date]
 ```
 
+### Layouts de data em `formats`
+
+Para datas em texto (incluindo CSV e células de texto em XLSX), escreva o
+instante de referência **2 de janeiro de 2006 às 15:04:05** na mesma ordem e com
+os mesmos separadores dos seus dados. O Go usa esses dígitos de referência para
+identificar cada parte. Por exemplo, `02/01/2006` significa dia/mês/ano. Em
+`formats`, escreva o layout do Go, não `DD/MM/YYYY`: o Go interpreta essas
+letras como texto literal, que não corresponde a uma data como `17/02/2026`.
+
+| Padrão esperado | Layout do Go em `formats` | Exemplo de valor |
+| --- | --- | --- |
+| AAAA-MM-DD | `2006-01-02` | `2026-02-17` |
+| DD/MM/AAAA | `02/01/2006` | `17/02/2026` |
+| MM/DD/AAAA | `01/02/2006` | `02/17/2026` |
+| AAAA-MM-DD HH:mm:ss | `2006-01-02 15:04:05` | `2026-02-17 14:30:05` |
+| DD/MM/AAAA HH:mm:ss | `02/01/2006 15:04:05` | `17/02/2026 14:30:05` |
+| D/M/AAAA (zero à esquerda opcional) | `2/1/2006` | `7/2/2026` |
+| RFC 3339 (com fuso horário) | `2006-01-02T15:04:05Z07:00` | `2026-02-17T14:30:05-03:00` |
+
+Use `01` (mês) e `02` (dia) para campos de dois dígitos. Use `1` e `2` para
+aceitar também um só dígito. Em uma exportação de laboratório brasileiro que
+sempre usa dois dígitos para dia e mês, a coluna de data pode ser:
+
+```yaml
+columns:
+  - name: collection_date
+    type: date
+    formats: ["02/01/2006"]
+```
+
+`17/02/2026` é válido com esse schema. `7/2/2026` (sem zeros à esquerda),
+`02/17/2026` (ordem errada) e `31/02/2026` (data inexistente) são reportados
+como `invalid_date`.
+
 ### Regras entre colunas
 
 Regras que comparam duas colunas ficam em `cross_field_rules`. As duas colunas
