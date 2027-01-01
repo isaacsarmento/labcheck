@@ -314,6 +314,27 @@ The memory profile covers the whole test process, including fixture setup;
 unlike `B/op`, `alloc_space` isn't limited to the timed section. Remove the
 local `compare.mem` and `compare.test` artifacts when finished.
 
+### Memory use on large inputs
+
+CSV is read from disk in bounded chunks to validate UTF-8, then parsed a row
+at a time. The initial pass preserves encoding-error priority and the physical
+line of invalid bytes. Delimiter detection still samples up to ten data records
+per candidate. Memory can grow with the largest record and with the following
+command-specific state:
+
+- `check` retains keys for duplicate detection, numeric points (including their
+  original text and line) for exact outlier and unit checks, and reported issues.
+- `profile` computes numeric statistics as it reads. It keeps exact frequency
+  maps for distinct values per column to report uniqueness and the top values.
+- `compare` retains one full table and streams the other when at least one input
+  is CSV. The key indexes, seen keys, and reported differences still grow with
+  the data. Report sections retain their original row order.
+- XLSX sheets are still materialized by excelize. Comparing two XLSX files keeps
+  both sheets in memory; CSV's streaming path does not change that limitation.
+
+Use the same benchmark cases and flags before and after changes. `B/op` and
+`pprof -alloc_space` measure allocation volume, not peak resident memory.
+
 ## Install
 
 Download a binary from the releases page, or build from source with Go
