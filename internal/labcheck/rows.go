@@ -40,22 +40,26 @@ func openRowSource(path, delimiter, decimal, sheet string) (*rowSource, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &rowSource{
-			header: t.header,
-			rows: func(yield func(dataRow, error) bool) {
-				for i, values := range t.rows {
-					if !yield(dataRow{values: values, line: t.lineAt(i), sheet: t, index: i}, nil) {
-						return
-					}
-				}
-			},
-			close: func() {},
-		}, nil
+		return tableRows(t), nil
 	}
 	if sheet != "" {
 		return nil, fmt.Errorf("sheet selection is only supported for XLSX files")
 	}
 	return openCSVRows(path, delimiter)
+}
+
+func tableRows(t *table) *rowSource {
+	return &rowSource{
+		header: t.header,
+		rows: func(yield func(dataRow, error) bool) {
+			for i, values := range t.rows {
+				if !yield(dataRow{values: values, line: t.lineAt(i), sheet: t, index: i}, nil) {
+					return
+				}
+			}
+		},
+		close: func() {},
+	}
 }
 
 func openCSVRows(path, delimiter string) (*rowSource, error) {

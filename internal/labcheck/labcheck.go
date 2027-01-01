@@ -211,6 +211,8 @@ type table struct {
 	rows   [][]string
 	lines  []int
 	dates  map[cellPos]cellDate
+	// Stored numeric literals are kept only for normalized XLSX comparisons.
+	numbers map[cellPos]string
 }
 
 // lineAt returns the reported line for data row r. For CSV records that is the
